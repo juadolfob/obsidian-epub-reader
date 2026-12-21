@@ -1,0 +1,37 @@
+# Reading-place file (shared by EPUB Reader and Read Faster)
+
+One small JSON file per book, kept **inside the vault** (default folder `Read Faster/progress/`, changeable in
+EPUB Reader's settings), so it syncs with the vault. It is not kept in `data.json`, which does not sync.
+
+File name: `<title-slug>-<book id>.json`, for example `the-time-machine-k3j9x0a1b2.json`.
+The book id is a hash of the book's own identifier and title, so the same book has the same file on every
+device, whatever the `.epub` file is called or where it is stored.
+
+```json
+{
+  "format": "read-faster-progress",
+  "version": 1,
+  "book": { "id": "k3j9x0a1b2", "title": "The Time Machine", "author": "H. G. Wells", "path": "Books/The Time Machine.epub" },
+  "position": { "spine": 2, "href": "OEBPS/text/chapter-2.xhtml", "fraction": 0.42 },
+  "percent": 0.31,
+  "updated": 1797823550069
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format`, `version` | Always `"read-faster-progress"` and `1`. A reader must ignore files it does not understand. |
+| `book.id` / `title` / `author` / `path` | Who the book is. `path` is only a hint (the vault path when last saved). |
+| `position.spine` | Index of the chapter in the book's reading order (0 is the first). |
+| `position.href` | That chapter's file inside the EPUB. If the index no longer matches, the reader finds the chapter by this. |
+| `position.fraction` | 0 to 1, how far into the chapter the top of the page is. |
+| `percent` | 0 to 1 over the whole book, weighting each chapter by its size. |
+| `updated` | Milliseconds since 1970 (UTC). **The newest file wins** when two devices disagree. |
+
+## Rules for anything that writes this file
+
+- Read the existing file first and keep every field you do not know. Read Faster adds its own fields
+  (for example a `readFaster` object with the word number, the words around it and the speed); EPUB Reader
+  leaves them alone.
+- Change `updated` whenever you change `position` or `percent`.
+- Write the whole file in one go (it is a few hundred bytes).

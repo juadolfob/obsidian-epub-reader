@@ -1,0 +1,6 @@
+node_modules/
+main.js
+*.log
+*.epub
+data.json
+.DS_Store

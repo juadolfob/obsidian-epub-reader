@@ -1,0 +1,65 @@
+// Reading settings (kept per device in the plugin's data.json) and the theme colors.
+
+export type ReadMode = "scroll" | "page";
+export type Look = "reading" | "book";
+export type ThemeName = "auto" | "light" | "dark" | "sepia";
+export type FontChoice = "serif" | "sans" | "obsidian" | "mono";
+
+export interface ReaderSettings {
+  mode: ReadMode;
+  columns: 1 | 2;        // pages shown side by side in page mode (2 only if the window is wide enough)
+  look: Look;
+  theme: ThemeName;
+  fontSize: number;      // percent of normal: 60..300
+  fontFamily: FontChoice;
+  lineHeight: number;    // 1.0..2.4
+  margin: number;        // percent of the width, each side: 0..15
+  progressFolder: string; // where the per-book progress files go
+}
+
+export const DEFAULT_SETTINGS: ReaderSettings = {
+  mode: "scroll",
+  columns: 1,
+  look: "book",
+  theme: "auto",
+  fontSize: 100,
+  fontFamily: "serif",
+  lineHeight: 1.6,
+  margin: 5,
+  progressFolder: "Read Faster/progress",
+};
+
+const num = (v: unknown, lo: number, hi: number, d: number) =>
+  typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+const pick = <T extends string>(v: unknown, all: readonly T[], d: T): T => (all.includes(v as T) ? (v as T) : d);
+
+/** Take whatever was saved and make it valid. */
+export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_SETTINGS): ReaderSettings {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const folder = typeof o.progressFolder === "string" && o.progressFolder.trim() ? o.progressFolder.trim().replace(/^\/+|\/+$/g, "") : defaults.progressFolder;
+  return {
+    mode: pick(o.mode, ["scroll", "page"] as const, defaults.mode),
+    columns: o.columns === 2 || o.columns === "2" ? 2 : 1,
+    look: pick(o.look, ["reading", "book"] as const, defaults.look),
+    theme: pick(o.theme, ["auto", "light", "dark", "sepia"] as const, defaults.theme),
+    fontSize: num(o.fontSize, 60, 300, defaults.fontSize),
+    fontFamily: pick(o.fontFamily, ["serif", "sans", "obsidian", "mono"] as const, defaults.fontFamily),
+    lineHeight: num(o.lineHeight, 1, 2.4, defaults.lineHeight),
+    margin: num(o.margin, 0, 15, defaults.margin),
+    progressFolder: folder,
+  };
+}
+
+export interface Colors { bg: string; fg: string; link: string; }
+
+export const THEMES: Record<Exclude<ThemeName, "auto">, Colors> = {
+  light: { bg: "#ffffff", fg: "#1b1b1b", link: "#1a5fb4" },
+  sepia: { bg: "#f4ecd8", fg: "#4b3b2a", link: "#8a4b08" },
+  dark: { bg: "#1e1e1e", fg: "#d6d6d6", link: "#82b4ff" },
+};
+
+export const FONT_STACKS: Record<Exclude<FontChoice, "obsidian">, string> = {
+  serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", Cambria, "Times New Roman", serif',
+  sans: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  mono: 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace',
+};

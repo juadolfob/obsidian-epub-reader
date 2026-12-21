@@ -1,0 +1,1035 @@
+// The reader: opens an .epub, shows one chapter at a time in a sandboxed frame, and wires up
+// pages, contents, search, footnotes, images, settings and the saved place.
+
+import { FileView, Notice, Platform, setIcon } from "obsidian";
+import type { TFile, WorkspaceLeaf } from "obsidian";
+import type EpubReaderPlugin from "../main.ts";
+import { ZipReader } from "./zip.ts";
+import { chapterTitle, DrmError, loadEpub } from "./epub.ts";
+import type { EpubBook, SpineItem } from "./epub.ts";
+import { buildChapterHtml, collectText, parseChapter, Resources } from "./chapter.ts";
+import { isExternal, resolveHref } from "./paths.ts";
+import { decodeText } from "./text.ts";
+import { buildCss, pageGeometry } from "./style.ts";
+import type { PageGeometry } from "./style.ts";
+import { THEMES } from "./settings.ts";
+import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
+import { bookId, locatePercent, makeProgress, overallPercent, resolveSpineIndex } from "./progress.ts";
+import type { ProgressFile } from "./progress.ts";
+import { findMatches, snippet } from "./search.ts";
+import type { Match } from "./search.ts";
+import { ProgressStore } from "./progress-store.ts";
+
+export const VIEW_TYPE = "epub-reader-view";
+
+interface Target {
+  fraction?: number;
+  fragment?: string;
+  end?: boolean;
+  search?: { query: string; ordinal: number };
+  silent?: boolean; // do not count this as the reader moving (used when restoring)
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export class EpubView extends FileView {
+  navigation = true;
+  private plugin: EpubReaderPlugin;
+  private zip: ZipReader | null = null;
+  private book: EpubBook | null = null;
+  private res: Resources | null = null;
+  private store: ProgressStore;
+  private progress: ProgressFile | null = null;
+  private bookKey = { id: "", title: "", author: "" };
+  private weights: number[] = [];
+
+  // chapter state
+  private index = 0;
+  private frame: HTMLIFrameElement | null = null;
+  private doc: Document | null = null;
+  private token = 0;
+  private paged = false;
+  private fixed = false;
+  private vertical = false;
+  private bookDir = "ltr";
+  private bookWriting = "horizontal-tb";
+  private page = 0;
+  private pageCount = 1;
+  private settling = false;
+  private busyUntil = 0;
+  private history: { index: number; fraction: number }[] = [];
+  private textCache = new Map<number, string>();
+  private noteDocs = new Map<string, Document>();
+  private query = "";
+  private searchToken = 0;
+  private dirty = false;
+  private saveTimer: number | null = null;
+  private lastSaved = "";
+  private wheelAt = 0;
+  private resizeTimer: number | null = null;
+  private cols = 1;
+  private pending: Target | null = null;
+  private geo: PageGeometry = { hm: 0, gap: 0, col: 100, step: 100 };
+  private overscroll = 0;
+  private overscrollAt = 0;
+
+  // ui
+  private root!: HTMLElement;
+  private wrap!: HTMLElement;
+  private stage!: HTMLElement;
+  private titleEl!: HTMLElement;
+  private backBtn!: HTMLElement;
+  private statusEl!: HTMLElement;
+  private slider!: HTMLInputElement;
+  private prevPg!: HTMLButtonElement;
+  private nextPg!: HTMLButtonElement;
+  private tocPanel!: HTMLElement;
+  private searchPanel!: HTMLElement;
+  private settingsPanel!: HTMLElement;
+  private searchInput!: HTMLInputElement;
+  private searchList!: HTMLElement;
+  private searchInfo!: HTMLElement;
+  private popup: HTMLElement | null = null;
+  private lightbox: HTMLElement | null = null;
+  private coverUrl: string | null = null;
+
+  constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.settings.progressFolder);
+  }
+
+  getViewType() { return VIEW_TYPE; }
+  getIcon() { return "book-open"; }
+  canAcceptExtension(ext: string) { return ext.toLowerCase() === "epub"; }
+  private get s(): ReaderSettings { return this.plugin.settings; }
+
+  // ------------------------------------------------------------------ building the view
+
+  async onOpen() {
+    const root = (this.root = this.contentEl);
+    root.empty();
+    root.addClass("er-root");
+    root.tabIndex = -1;
+    if (Platform.isMobile) root.addClass("er-overlay-bars");
+
+    const top = root.createDiv({ cls: "er-bar er-top" });
+    this.button(top, "list", "Contents", () => this.togglePanel("toc"));
+    this.backBtn = this.button(top, "arrow-left", "Back to where you were", () => this.goBack());
+    this.backBtn.addClass("er-hidden");
+    this.titleEl = top.createDiv({ cls: "er-title" });
+    this.button(top, "search", "Search in book", () => this.togglePanel("search"));
+    this.button(top, "a-large-small", "Reading settings", () => this.togglePanel("settings"));
+
+    this.stage = root.createDiv({ cls: "er-stage" });
+    this.wrap = this.stage.createDiv({ cls: "er-frame-wrap" });
+
+    const bottom = root.createDiv({ cls: "er-bar er-bottom" });
+    this.slider = bottom.createEl("input", { cls: "er-slider", type: "range" });
+    this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "0";
+    this.slider.setAttr("aria-label", "Position in the book");
+    this.slider.oninput = () => { this.statusEl.setText(`${Math.round(Number(this.slider.value) / 10)}%`); };
+    this.slider.onchange = () => {
+      if (!this.book) return;
+      const loc = locatePercent(this.weights, Number(this.slider.value) / 1000);
+      this.pushHistory();
+      void this.openChapter(loc.index, { fraction: loc.fraction });
+    };
+    const row = bottom.createDiv({ cls: "er-bottom-row" });
+    this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
+    this.statusEl = row.createDiv({ cls: "er-status" });
+    this.nextPg = this.button(row, "chevron-right", "Next page", () => this.turnSide(1));
+
+    this.tocPanel = this.stage.createDiv({ cls: "er-panel er-panel-left" });
+    this.searchPanel = this.stage.createDiv({ cls: "er-panel er-panel-right" });
+    this.settingsPanel = this.stage.createDiv({ cls: "er-panel er-panel-right er-settings" });
+    this.buildSearchPanel();
+
+    this.registerDomEvent(root, "keydown", (e) => this.onKey(e));
+    this.registerDomEvent(this.stage, "mousedown", (e) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest(".er-panel,.er-popup,.er-bar")) this.closePanels();
+    });
+    const ro = new ResizeObserver(() => {
+      if (this.resizeTimer) window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => this.relayout(), 150);
+    });
+    ro.observe(this.wrap);
+    this.register(() => ro.disconnect());
+    this.registerEvent(this.app.workspace.on("css-change", () => { if (this.s.theme === "auto") this.relayout(); }));
+  }
+
+  private button(parent: HTMLElement, icon: string, label: string, onClick: () => void): HTMLButtonElement {
+    const b = parent.createEl("button", { cls: "er-btn clickable-icon", attr: { "aria-label": label, type: "button" } });
+    setIcon(b, icon);
+    b.onclick = (e) => { e.preventDefault(); onClick(); };
+    return b;
+  }
+
+  // ------------------------------------------------------------------ opening a book
+
+  async onLoadFile(file: TFile) {
+    this.resetBook();
+    this.stage.addClass("er-loading");
+    this.showMessage("Opening book…");
+    try {
+      const data = new Uint8Array(await this.app.vault.readBinary(file));
+      const zip = new ZipReader(data);
+      const book = await loadEpub({ has: (p) => zip.has(p), size: (p) => zip.size(p), read: (p) => zip.read(p) });
+      this.zip = zip;
+      this.book = book;
+      this.res = new Resources(zip, book);
+    } catch (e) {
+      this.stage.removeClass("er-loading");
+      const msg = e instanceof DrmError ? e.message : `This book could not be opened. ${(e as Error).message ?? ""}`;
+      this.showMessage(msg, true);
+      return;
+    }
+    const book = this.book!;
+    this.hideMessage();
+    this.stage.removeClass("er-loading");
+    this.bookKey = { id: bookId(book.meta.identifier, book.meta.title || file.basename), title: book.meta.title || file.basename, author: book.meta.creators.join(", ") };
+    this.weights = book.spine.map((s) => (book.fixedLayout || s.fixedLayout ? 1 : s.size));
+    this.titleEl.setText(this.bookKey.title);
+    this.buildToc();
+    this.buildSettingsPanel();
+    this.progress = await this.store.load(this.bookKey.id, this.bookKey.title);
+    let index = 0;
+    let fraction = 0;
+    if (this.progress) {
+      index = resolveSpineIndex(this.progress.position, book.spine.map((s) => s.path));
+      fraction = this.progress.position.fraction;
+    }
+    await this.openChapter(index, { fraction, silent: true });
+    this.root.focus();
+  }
+
+  async onUnloadFile(_file: TFile) {
+    await this.flushSave();
+    this.resetBook();
+  }
+
+  async onClose() {
+    await this.flushSave();
+    this.resetBook();
+  }
+
+  private resetBook() {
+    this.token++;
+    this.searchToken++;
+    this.frame?.remove();
+    this.frame = null; this.doc = null;
+    this.res?.dispose();
+    if (this.coverUrl) URL.revokeObjectURL(this.coverUrl);
+    this.coverUrl = null;
+    this.zip = null; this.book = null; this.res = null; this.progress = null;
+    this.history = []; this.textCache.clear(); this.noteDocs.clear(); this.query = "";
+    this.dirty = false; this.lastSaved = "";
+    this.closePanels();
+    this.hidePopups();
+    this.backBtn?.addClass("er-hidden");
+  }
+
+  private showMessage(text: string, isError = false) {
+    this.hideMessage();
+    const m = this.stage.createDiv({ cls: "er-message" + (isError ? " is-error" : "") });
+    m.createDiv({ text });
+  }
+  private hideMessage() { this.stage.querySelector(".er-message")?.remove(); }
+
+  // ------------------------------------------------------------------ colors
+
+  private colors(): Colors & { dark: boolean } {
+    const t: ThemeName = this.s.theme;
+    if (t !== "auto") return { ...THEMES[t], dark: t === "dark" };
+    const cs = getComputedStyle(document.body);
+    const dark = document.body.hasClass("theme-dark");
+    const fallback = dark ? THEMES.dark : THEMES.light;
+    return {
+      bg: cs.getPropertyValue("--background-primary").trim() || fallback.bg,
+      fg: cs.getPropertyValue("--text-normal").trim() || fallback.fg,
+      link: cs.getPropertyValue("--link-color").trim() || fallback.link,
+      dark,
+    };
+  }
+
+  // ------------------------------------------------------------------ showing a chapter
+
+  async openChapter(index: number, target: Target = {}) {
+    const book = this.book, res = this.res, zip = this.zip;
+    if (!book || !res || !zip || index < 0 || index >= book.spine.length) return;
+    const token = ++this.token;
+    this.hidePopups();
+    const item = book.spine[index];
+    let html: string;
+    try {
+      html = await buildChapterHtml({ zip, book, res }, item);
+    } catch (e) {
+      new Notice(`Could not show this chapter: ${(e as Error).message}`);
+      return;
+    }
+    if (token !== this.token) return;
+
+    const frame = document.createElement("iframe");
+    frame.className = "er-frame";
+    frame.setAttribute("sandbox", "allow-same-origin"); // no scripts, no forms, no popups
+    frame.style.visibility = "hidden";
+    this.wrap.appendChild(frame);
+    await new Promise<void>((done) => { frame.addEventListener("load", () => done(), { once: true }); frame.srcdoc = html; });
+    if (token !== this.token) { frame.remove(); return; }
+    const doc = frame.contentDocument;
+    if (!doc || !doc.body) { frame.remove(); return; }
+
+    const old = this.frame;
+    this.frame = frame; this.doc = doc; this.index = index;
+    this.fixed = item.fixedLayout || book.fixedLayout;
+    this.settling = true;
+    // What the book itself says about direction and writing mode, read before the reading look switches its CSS off.
+    const cs = doc.defaultView!.getComputedStyle(doc.body);
+    this.bookWriting = cs.writingMode || "horizontal-tb";
+    this.bookDir = cs.direction || "ltr";
+    this.vertical = this.bookWriting.startsWith("vertical");
+    this.attachFrameEvents(doc);
+    await this.settle(doc);
+    if (token !== this.token) { frame.remove(); return; }
+
+    this.layout(target);
+    frame.style.visibility = "visible";
+    old?.remove();
+    if (target.search) this.highlightSearch(target.search.ordinal);
+    else if (this.query) this.highlightSearch(-1);
+    this.updateUi();
+    if (!target.silent) this.markMoved();
+    window.setTimeout(() => { this.settling = false; }, 120);
+  }
+
+  private async settle(doc: Document) {
+    const waits: Promise<unknown>[] = [];
+    const fonts = (doc as Document & { fonts?: { ready: Promise<unknown> } }).fonts;
+    if (fonts) waits.push(fonts.ready);
+    doc.querySelectorAll("img").forEach((img) => {
+      if (!img.complete) waits.push(new Promise((r) => { img.addEventListener("load", r, { once: true }); img.addEventListener("error", r, { once: true }); }));
+    });
+    await Promise.race([Promise.all(waits), sleep(2500)]);
+  }
+
+  /** Apply the theme and text settings, set up pages if needed, and put the reader at `target`. */
+  private layout(target: Target = {}) {
+    const doc = this.doc, frame = this.frame, book = this.book;
+    if (!doc || !frame || !book) return;
+    // A tab in the background has no size; lay out when it is shown (the resize observer calls relayout).
+    if (this.wrap.clientWidth < 50 || this.wrap.clientHeight < 50) { this.pending = target; return; }
+    this.pending = null;
+    const el = doc.documentElement;
+    this.paged = this.s.mode === "page" && !this.fixed && !this.vertical;
+    this.updateInset();
+    this.root.toggleClass("er-paged", this.paged || this.fixed);
+    this.cols = this.paged && this.s.columns === 2 && this.wrap.clientWidth >= 700 ? 2 : 1;
+    el.scrollLeft = 0; el.scrollTop = 0;
+
+    if (this.fixed) {
+      this.layoutFixed();
+    } else {
+      frame.removeAttribute("style");
+      const c = this.colors();
+      const w = frame.clientWidth, h = frame.clientHeight;
+      const reading = this.s.look === "reading";
+      frame.style.maxWidth = this.paged && reading ? (this.cols === 2 ? "1500px" : "980px") : "";
+      frame.style.margin = this.paged && reading ? "0 auto" : "";
+      this.geo = pageGeometry(this.s.margin, frame.clientWidth || w, this.cols);
+      const style = doc.getElementById("er-style");
+      if (style) style.textContent = buildCss(this.s, {
+        colors: c, dark: c.dark, obsidianFont: getComputedStyle(document.body).getPropertyValue("--font-text").trim(),
+        width: frame.clientWidth || w, height: h, paged: this.paged, cols: this.cols, writingMode: this.bookWriting, direction: this.bookDir,
+        vpad: Platform.isMobile ? 56 : 20,
+      });
+      doc.querySelectorAll("style[data-book]").forEach((s) => {
+        if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");
+      });
+      this.wrap.style.background = c.bg;
+      this.root.style.setProperty("--er-bg", c.bg);
+      this.root.style.setProperty("--er-fg", c.fg);
+      doc.getElementById("er-end")?.remove();
+      this.pageCount = this.paged ? Math.max(1, Math.ceil((el.scrollWidth - this.geo.hm - 1) / Math.max(1, this.geo.step))) : 1;
+      if (this.paged) {
+        // The browser does not count the margin after the last column as scrollable, so the last page would sit
+        // one margin off. A tiny invisible marker at the far end gives it the full width to scroll to.
+        const end = doc.createElement("div");
+        end.id = "er-end";
+        const far = (this.pageCount - 1) * this.geo.step + frame.clientWidth - 1;
+        end.setAttribute("style", `position:absolute;top:0;width:1px;height:1px;pointer-events:none;${this.sign() > 0 ? "left" : "right"}:${far}px`);
+        doc.body.append(end);
+      }
+    }
+
+    // Where to put the reader
+    if (target.fragment) {
+      const t = doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0];
+      if (t) this.scrollToTarget(t); else this.setFraction(0);
+    } else if (target.end) this.setFraction(1);
+    else this.setFraction(target.fraction ?? 0);
+  }
+
+  /** Obsidian's status bar can float over the bottom of the pane; keep our bottom bar clear of it. */
+  private updateInset() {
+    let pad = 0;
+    const sb = document.querySelector<HTMLElement>(".status-bar");
+    if (sb && !Platform.isMobile && getComputedStyle(sb).display !== "none") {
+      const r = sb.getBoundingClientRect(), rr = this.root.getBoundingClientRect();
+      if (r.height > 0 && r.top < rr.bottom && r.bottom > rr.top && r.left < rr.right && r.right > rr.left) pad = Math.max(0, Math.round(rr.bottom - r.top));
+    }
+    this.root.style.setProperty("--er-inset", `${pad}px`);
+  }
+
+  private layoutFixed() {
+    const doc = this.doc!, frame = this.frame!;
+    let w = 0, h = 0;
+    const vp = doc.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "";
+    const mw = /width\s*=\s*(\d+)/.exec(vp), mh = /height\s*=\s*(\d+)/.exec(vp);
+    if (mw && mh) { w = +mw[1]; h = +mh[1]; }
+    const svg = doc.querySelector("svg[viewBox]");
+    if (!w && svg) { const vb = svg.getAttribute("viewBox")!.split(/[\s,]+/).map(Number); w = vb[2]; h = vb[3]; }
+    const img = doc.querySelector("img");
+    if (!w && img && img.naturalWidth) { w = img.naturalWidth; h = img.naturalHeight; }
+    if (!w) { w = doc.documentElement.scrollWidth || 1000; h = doc.documentElement.scrollHeight || 1500; }
+    const st = doc.getElementById("er-style");
+    if (st) st.textContent = "html,body{margin:0;overflow:hidden}html{background:#fff}";
+    const k = Math.min(this.wrap.clientWidth / w, this.wrap.clientHeight / h);
+    frame.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;max-width:none;transform:translate(-50%,-50%) scale(${k});visibility:visible`;
+    this.wrap.style.background = this.colors().bg;
+    this.pageCount = 1;
+  }
+
+  private relayout() {
+    if (!this.doc || !this.frame || !this.frame.isConnected) return;
+    if (this.wrap.clientWidth < 50) return;
+    const target = this.pending ?? { fraction: this.getFraction() };
+    this.settling = true;
+    this.layout(target);
+    if (this.query) this.highlightSearch(-1);
+    this.updateUi();
+    window.setTimeout(() => { this.settling = false; }, 120);
+  }
+
+  /** Called when a reading setting changes (from the settings panel or another open book). */
+  onSettingsChanged() { this.relayout(); this.refreshSettingsPanel(); }
+
+  // ------------------------------------------------------------------ position
+
+  private sign(): number { return this.bookDir === "rtl" ? -1 : 1; }
+
+  private getFraction(): number {
+    const doc = this.doc;
+    if (!doc) return 0;
+    const el = doc.documentElement;
+    if (this.fixed) return 0;
+    if (this.paged) return this.pageCount > 1 ? this.page / (this.pageCount - 1) : 0;
+    if (this.vertical) {
+      const max = el.scrollWidth - el.clientWidth;
+      return max > 0 ? Math.min(1, Math.abs(el.scrollLeft) / max) : 0;
+    }
+    const max = el.scrollHeight - el.clientHeight;
+    return max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0;
+  }
+
+  private setFraction(f: number) {
+    const doc = this.doc;
+    if (!doc || this.fixed) return;
+    const el = doc.documentElement;
+    f = Math.min(1, Math.max(0, f));
+    if (this.paged) { this.goPage(Math.round(f * (this.pageCount - 1)), true); return; }
+    if (this.vertical) {
+      const max = el.scrollWidth - el.clientWidth;
+      el.scrollLeft = f * max * (this.bookWriting === "vertical-rl" ? -1 : 1);
+      return;
+    }
+    el.scrollTop = f * Math.max(0, el.scrollHeight - el.clientHeight);
+  }
+
+  private goPage(p: number, silent = false) {
+    const doc = this.doc, frame = this.frame;
+    if (!doc || !frame) return;
+    this.page = Math.min(this.pageCount - 1, Math.max(0, p));
+    doc.documentElement.scrollLeft = this.sign() * this.page * this.geo.step;
+    this.updateUi();
+    if (!silent) this.markMoved();
+  }
+
+  private scrollToTarget(t: Element | Range, center = false) {
+    const frame = this.frame!, el = this.doc!.documentElement;
+    if (this.paged) {
+      const r = ("getClientRects" in t ? t.getClientRects()[0] : null) ?? t.getBoundingClientRect();
+      const w = frame.clientWidth, { hm, gap, step } = this.geo;
+      const x = this.sign() > 0 ? r.left + el.scrollLeft : w - (r.right + el.scrollLeft);
+      const page = Math.floor((x - hm + gap / 2) / step);
+      this.goPage(page, true);
+    } else {
+      const e = t instanceof Range ? t.startContainer.parentElement : t;
+      e?.scrollIntoView({ block: center ? "center" : "start", inline: "start" });
+    }
+  }
+
+  /** Left (-1) or right (1) arrow: in a right-to-left book, left is forward. */
+  private turnSide(side: 1 | -1) { this.turn((side * this.sign()) as 1 | -1); }
+
+  /** Next or previous page (or screenful), moving on to the next chapter at the end. */
+  private turn(dir: 1 | -1) {
+    const doc = this.doc;
+    if (!doc || !this.book) return;
+    if (this.fixed) { void this.openChapter(this.index + dir, { fraction: 0 }); return; }
+    if (this.paged) {
+      const np = this.page + dir;
+      if (np >= 0 && np < this.pageCount) this.goPage(np);
+      else if (dir > 0) void this.openChapter(this.index + 1, { fraction: 0 });
+      else if (this.index > 0) void this.openChapter(this.index - 1, { end: true });
+      return;
+    }
+    const el = doc.documentElement;
+    if (this.vertical) {
+      el.scrollBy({ left: -dir * el.clientWidth * 0.9 * (this.bookWriting === "vertical-lr" ? -1 : 1), behavior: "smooth" });
+      return;
+    }
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+    if (dir > 0 && atEnd) void this.openChapter(this.index + 1, { fraction: 0 });
+    else if (dir < 0 && el.scrollTop <= 0 && this.index > 0) void this.openChapter(this.index - 1, { end: true });
+    else el.scrollBy({ top: dir * el.clientHeight * 0.9, behavior: "smooth" });
+  }
+
+  // ------------------------------------------------------------------ status bar and saving
+
+  private updateUi() {
+    const book = this.book;
+    if (!book) return;
+    const f = this.getFraction();
+    const pct = overallPercent(this.weights, this.index, f);
+    const title = chapterTitle(book, this.index);
+    let text = title ? `${title} · ` : "";
+    if (this.paged || this.fixed) text += this.fixed ? `Page ${this.index + 1} of ${book.spine.length} · ` : `Page ${this.page + 1} of ${this.pageCount} · `;
+    text += `${Math.round(pct * 100)}%`;
+    this.statusEl.setText(text);
+    this.slider.value = String(Math.round(pct * 1000));
+    const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && f >= 1;
+    const rtl = this.sign() < 0;
+    this.prevPg.disabled = rtl ? atEnd : atStart;
+    this.nextPg.disabled = rtl ? atStart : atEnd;
+    this.tocPanel.querySelectorAll(".er-toc-item").forEach((n) => n.removeClass("is-current"));
+    let cur: Element | null = null;
+    this.tocPanel.querySelectorAll<HTMLElement>(".er-toc-item").forEach((n) => { if (Number(n.dataset.spine) <= this.index) cur = n; });
+    (cur as HTMLElement | null)?.addClass("is-current");
+  }
+
+  private markMoved() {
+    this.dirty = true;
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.flushSave(), 1500);
+  }
+
+  private async flushSave() {
+    if (this.saveTimer) { window.clearTimeout(this.saveTimer); this.saveTimer = null; }
+    const book = this.book;
+    if (!book || !this.dirty || !this.file) return;
+    this.dirty = false;
+    const f = this.getFraction();
+    const pct = overallPercent(this.weights, this.index, f);
+    const key = `${this.index}:${f.toFixed(4)}`;
+    if (key === this.lastSaved) return;
+    this.lastSaved = key;
+    const p = makeProgress(
+      this.progress,
+      { ...this.bookKey, path: this.file.path },
+      { spine: this.index, href: book.spine[this.index].path, fraction: f },
+      pct,
+      Date.now(),
+    );
+    this.progress = p;
+    try { await this.store.save(p); } catch (e) { console.error("EPUB Reader: could not save the reading place", e); }
+  }
+
+  // ------------------------------------------------------------------ events inside the chapter
+
+  private attachFrameEvents(doc: Document) {
+    let sx = 0, sy = 0, st = 0, sy0AtEdge = 0;
+    doc.addEventListener("click", (e) => this.onFrameClick(e));
+    doc.addEventListener("keydown", (e) => this.onKey(e));
+    doc.addEventListener("scroll", () => {
+      if (this.settling || this.paged) return;
+      this.updateUi();
+      this.markMoved();
+    }, { passive: true });
+    doc.addEventListener("wheel", (e) => {
+      if (!this.paged) { this.onOverscroll(e.deltaY); return; }
+      e.preventDefault();
+      const now = Date.now();
+      if (now - this.wheelAt < 350 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 4) return;
+      this.wheelAt = now;
+      this.turn((e.deltaY || e.deltaX) > 0 ? 1 : -1);
+    }, { passive: false });
+    doc.addEventListener("touchstart", (e) => {
+      const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now();
+      sy0AtEdge = this.edgeState();
+    }, { passive: true });
+    doc.addEventListener("touchend", (e) => {
+      if (e.changedTouches.length === 0) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (!this.paged) {
+        // a firm swipe past the end (or start) of a chapter in scroll mode moves to the next (or previous) chapter
+        if (sy0AtEdge !== 0 && Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx) && Math.sign(-dy) === sy0AtEdge) this.changeChapterBy(sy0AtEdge as 1 | -1);
+        return;
+      }
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 800) {
+        this.busyUntil = Date.now() + 400;
+        this.turn(dx < 0 ? this.sign() as 1 | -1 : (-this.sign() as 1 | -1));
+      }
+    }, { passive: true });
+  }
+
+  /** 1 if the scroll-mode page is at its very end, -1 at its very start, else 0. */
+  private edgeState(): number {
+    const el = this.doc?.documentElement;
+    if (!el || this.paged || this.fixed || this.vertical) return 0;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) return this.index < this.book!.spine.length - 1 ? 1 : 0;
+    if (el.scrollTop <= 0) return this.index > 0 ? -1 : 0;
+    return 0;
+  }
+
+  private changeChapterBy(dir: 1 | -1) {
+    void this.openChapter(this.index + dir, dir > 0 ? { fraction: 0 } : { end: true });
+  }
+
+  /** Keep scrolling past the end of a chapter (mouse wheel) to go on to the next one. */
+  private onOverscroll(dy: number) {
+    const edge = this.edgeState();
+    const now = Date.now();
+    if (edge === 0 || Math.sign(dy) !== edge) { this.overscroll = 0; return; }
+    if (now - this.overscrollAt > 700) this.overscroll = 0;
+    this.overscrollAt = now;
+    this.overscroll += Math.abs(dy);
+    if (this.overscroll >= 160) { this.overscroll = 0; this.changeChapterBy(edge as 1 | -1); }
+  }
+
+  private onKey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) { if (e.key === "Escape") this.closePanels(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const rtl = this.sign() < 0;
+    let handled = true;
+    switch (e.key) {
+      case "Escape": if (!this.closePanels() && !this.hidePopups()) handled = false; break;
+      case "ArrowRight": this.turn(rtl ? -1 : 1); break;
+      case "ArrowLeft": this.turn(rtl ? 1 : -1); break;
+      case "PageDown": this.turn(1); break;
+      case "PageUp": this.turn(-1); break;
+      case " ": this.turn(e.shiftKey ? -1 : 1); break;
+      case "ArrowDown": if (this.paged || this.fixed) this.turn(1); else this.doc?.documentElement.scrollBy({ top: 60 }); break;
+      case "ArrowUp": if (this.paged || this.fixed) this.turn(-1); else this.doc?.documentElement.scrollBy({ top: -60 }); break;
+      case "Home": this.openChapter(this.index, { fraction: 0 }); break;
+      case "End": this.openChapter(this.index, { end: true }); break;
+      default: handled = false;
+    }
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  }
+
+  private onFrameClick(e: MouseEvent) {
+    const doc = this.doc;
+    if (!doc || !this.book) return;
+    const target = e.target as Element;
+    if (this.popup && !target.closest("a")) this.hidePopups();
+    if (this.closePanels()) return;
+    const a = target.closest("a");
+    if (a) { this.onLink(e, a); return; }
+    const img = target.closest("img, image");
+    if (img) { this.openLightbox(img); return; }
+    if (doc.getSelection()?.toString()) return;
+    if (Date.now() < this.busyUntil) return;
+    const touchLike = Platform.isMobile || (e as PointerEvent).pointerType === "touch";
+    if (!touchLike) return;
+    const w = this.frame!.clientWidth;
+    const x = e.clientX / w;
+    if ((this.paged || this.fixed) && (x < 0.3 || x > 0.7)) {
+      const forward = (x > 0.7) === (this.sign() > 0);
+      this.turn(forward ? 1 : -1);
+    } else this.root.toggleClass("er-ui-hidden", !this.root.hasClass("er-ui-hidden"));
+  }
+
+  // ------------------------------------------------------------------ links and footnotes
+
+  private onLink(e: MouseEvent, a: Element) {
+    const href = a.getAttribute("href") ?? a.getAttribute("xlink:href");
+    if (!href) return;
+    e.preventDefault();
+    if (isExternal(href)) {
+      if (/^(https?:|mailto:)/i.test(href)) window.open(href, "_blank");
+      return;
+    }
+    const book = this.book!;
+    const here = book.spine[this.index].path;
+    const r = resolveHref(here, href);
+    if (this.looksLikeNote(a, r.fragment)) { void this.showNote(a, r.path, r.fragment); return; }
+    const i = book.spine.findIndex((s) => s.path === r.path);
+    if (i < 0) { new Notice("That link points outside this book."); return; }
+    this.pushHistory();
+    if (i === this.index) {
+      const t = r.fragment ? this.doc!.getElementById(r.fragment) : null;
+      if (t) { this.scrollToTarget(t); this.updateUi(); this.markMoved(); } else this.setFraction(0);
+    } else void this.openChapter(i, r.fragment ? { fragment: r.fragment } : { fraction: 0 });
+  }
+
+  private looksLikeNote(a: Element, fragment: string): boolean {
+    if (!fragment) return false;
+    const type = `${a.getAttribute("epub:type") ?? ""} ${a.getAttribute("role") ?? ""}`;
+    if (/noteref|doc-noteref/.test(type)) return true;
+    const label = (a.textContent ?? "").trim();
+    return label.length <= 4 && /^[\[(]?(\d+|[ivxIVX]+|[*†‡§#])[\])]?\.?$/.test(label) && !!a.closest("sup,.footnote,.noteref,[class*=fn],[class*=note]");
+  }
+
+  private async noteDoc(path: string): Promise<Document | null> {
+    if (path === this.book!.spine[this.index].path && this.doc) return this.doc;
+    const hit = this.noteDocs.get(path);
+    if (hit) return hit;
+    const item = this.book!.spine.find((s) => s.path === path);
+    if (!item || !this.zip) return null;
+    const d = parseChapter(decodeText(await this.zip.read(path)), item.mediaType);
+    this.noteDocs.set(path, d);
+    if (this.noteDocs.size > 4) this.noteDocs.delete(this.noteDocs.keys().next().value as string);
+    return d;
+  }
+
+  private async showNote(a: Element, path: string, fragment: string) {
+    const d = await this.noteDoc(path);
+    let el: Element | null = d ? d.getElementById(fragment) ?? d.getElementsByName(fragment)[0] ?? null : null;
+    if (el && !/^(ASIDE|LI|P|DIV|SECTION|BLOCKQUOTE|DD)$/.test(el.tagName)) el = el.closest("aside,li,p,div,dd") ?? el;
+    if (!el) { this.navigateTo(path, fragment); return; }
+    this.hidePopups();
+    const pop = this.stage.createDiv({ cls: "er-popup" });
+    const body = pop.createDiv({ cls: "er-popup-body" });
+    body.append(this.cleanNote(el));
+    const foot = pop.createDiv({ cls: "er-popup-foot" });
+    foot.createEl("button", { text: "Go to note" }).onclick = () => { this.hidePopups(); this.navigateTo(path, fragment); };
+    foot.createEl("button", { text: "Close" }).onclick = () => this.hidePopups();
+    this.popup = pop;
+    const frameBox = this.frame!.getBoundingClientRect();
+    const stageBox = this.stage.getBoundingClientRect();
+    const r = a.getBoundingClientRect();
+    if (!Platform.isMobile) {
+      const left = Math.min(Math.max(8, frameBox.left - stageBox.left + r.left - 20), stageBox.width - pop.offsetWidth - 8);
+      const below = r.bottom + frameBox.top - stageBox.top + 8;
+      const top = below + pop.offsetHeight > stageBox.height - 8 ? Math.max(8, r.top + frameBox.top - stageBox.top - pop.offsetHeight - 8) : below;
+      pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+    }
+  }
+
+  /** A safe copy of a note: only simple text formatting, no links or ids. */
+  private cleanNote(src: Element): DocumentFragment {
+    const keep = new Set(["P", "EM", "I", "B", "STRONG", "SUP", "SUB", "BR", "UL", "OL", "LI", "BLOCKQUOTE", "CITE", "Q", "SMALL", "CODE"]);
+    const out = document.createDocumentFragment();
+    const walk = (from: Node, into: Node) => {
+      from.childNodes.forEach((n) => {
+        if (n.nodeType === Node.TEXT_NODE) { into.appendChild(document.createTextNode(n.textContent ?? "")); return; }
+        if (n.nodeType !== Node.ELEMENT_NODE) return;
+        const e = n as Element;
+        const type = `${e.getAttribute("epub:type") ?? ""} ${e.getAttribute("role") ?? ""}`;
+        if (/backlink/.test(type) || /^(SCRIPT|STYLE)$/.test(e.tagName)) return;
+        if (e.tagName === "A" && /^[↩↑⏎^]+$/.test((e.textContent ?? "").trim())) return;
+        if (keep.has(e.tagName)) { const c = document.createElement(e.tagName.toLowerCase()); into.appendChild(c); walk(e, c); }
+        else walk(e, into);
+      });
+    };
+    walk(src, out);
+    return out;
+  }
+
+  private navigateTo(path: string, fragment: string) {
+    const i = this.book!.spine.findIndex((s) => s.path === path);
+    if (i < 0) return;
+    this.pushHistory();
+    void this.openChapter(i, fragment ? { fragment } : { fraction: 0 });
+  }
+
+  private hidePopups(): boolean {
+    const had = !!this.popup;
+    this.popup?.remove(); this.popup = null;
+    return had;
+  }
+
+  private pushHistory() {
+    this.history.push({ index: this.index, fraction: this.getFraction() });
+    if (this.history.length > 30) this.history.shift();
+    this.backBtn.removeClass("er-hidden");
+  }
+
+  private goBack() {
+    const h = this.history.pop();
+    if (!h) return;
+    if (this.history.length === 0) this.backBtn.addClass("er-hidden");
+    void this.openChapter(h.index, { fraction: h.fraction });
+  }
+
+  // ------------------------------------------------------------------ picture viewer
+
+  private openLightbox(img: Element) {
+    const src = img.getAttribute("src") ?? img.getAttribute("href") ?? img.getAttribute("xlink:href");
+    if (!src) return;
+    this.closeLightbox();
+    const box = this.root.createDiv({ cls: "er-lightbox" });
+    const pic = box.createEl("img", { attr: { src, alt: img.getAttribute("alt") ?? "" } });
+    const close = box.createEl("button", { cls: "er-lightbox-close clickable-icon", attr: { "aria-label": "Close picture", type: "button" } });
+    setIcon(close, "x");
+    close.onclick = (e) => { e.stopPropagation(); this.closeLightbox(); };
+    pic.onclick = (e) => { e.stopPropagation(); box.toggleClass("is-zoomed", !box.hasClass("is-zoomed")); };
+    box.onclick = () => this.closeLightbox();
+    this.lightbox = box;
+  }
+  private closeLightbox(): boolean {
+    const had = !!this.lightbox;
+    this.lightbox?.remove(); this.lightbox = null;
+    return had;
+  }
+
+  // ------------------------------------------------------------------ panels
+
+  private togglePanel(which: "toc" | "search" | "settings") {
+    const panel = which === "toc" ? this.tocPanel : which === "search" ? this.searchPanel : this.settingsPanel;
+    const open = !panel.hasClass("is-open");
+    this.closePanels();
+    if (!open) return;
+    panel.addClass("is-open");
+    if (which === "search") window.setTimeout(() => this.searchInput.focus(), 50);
+    if (which === "toc") panel.querySelector(".is-current")?.scrollIntoView({ block: "center" });
+    if (which === "settings") this.refreshSettingsPanel();
+  }
+
+  /** Close panels and the picture viewer. True if something was open. */
+  private closePanels(): boolean {
+    let any = this.closeLightbox();
+    for (const p of [this.tocPanel, this.searchPanel, this.settingsPanel]) {
+      if (p?.hasClass("is-open")) { p.removeClass("is-open"); any = true; }
+    }
+    return any;
+  }
+
+  /** Commands use these. */
+  openContents() { this.togglePanel("toc"); }
+  openSearch() { this.togglePanel("search"); }
+  openSettings() { this.togglePanel("settings"); }
+  nextPage() { this.turn(1); }
+  previousPage() { this.turn(-1); }
+
+  private buildToc() {
+    const book = this.book!;
+    const p = this.tocPanel;
+    p.empty();
+    const head = p.createDiv({ cls: "er-panel-head" });
+    this.coverUrl && URL.revokeObjectURL(this.coverUrl);
+    this.coverUrl = null;
+    if (book.coverPath && this.zip) {
+      const cover = head.createEl("img", { cls: "er-cover" });
+      void this.zip.read(book.coverPath).then((b) => {
+        this.coverUrl = URL.createObjectURL(new Blob([b as BlobPart], { type: this.res?.mediaType(book.coverPath!) }));
+        cover.src = this.coverUrl;
+      }).catch(() => cover.remove());
+    }
+    const info = head.createDiv({ cls: "er-book-info" });
+    info.createDiv({ cls: "er-book-title", text: this.bookKey.title });
+    if (this.bookKey.author) info.createDiv({ cls: "er-book-author", text: this.bookKey.author });
+    const list = p.createDiv({ cls: "er-toc" });
+    const wanted = new Set(["cover", "titlepage", "toc", "bodymatter", "text"]);
+    const extra = book.landmarks.filter((l) => wanted.has(l.type) && !book.toc.some((t) => t.path === l.path && t.fragment === l.fragment));
+    for (const l of extra) this.tocRow(list, l.label || l.type, l.spineIndex, l.fragment, 0);
+    for (const t of book.toc) this.tocRow(list, t.label, t.spineIndex, t.fragment, t.depth);
+  }
+
+  private tocRow(list: HTMLElement, label: string, spine: number, fragment: string, depth: number) {
+    const row = list.createDiv({ cls: "er-toc-item", text: label });
+    row.dataset.spine = String(spine);
+    row.style.paddingLeft = `${12 + depth * 16}px`;
+    row.onclick = () => {
+      this.closePanels();
+      this.pushHistory();
+      void this.openChapter(spine, fragment ? { fragment } : { fraction: 0 });
+    };
+  }
+
+  // ------------------------------------------------------------------ search
+
+  private buildSearchPanel() {
+    const p = this.searchPanel;
+    p.empty();
+    const head = p.createDiv({ cls: "er-search-head" });
+    this.searchInput = head.createEl("input", { type: "search", placeholder: "Search in this book", cls: "er-search-input" });
+    this.searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") void this.runSearch(this.searchInput.value); });
+    const go = head.createEl("button", { text: "Search", cls: "mod-cta" });
+    go.onclick = () => void this.runSearch(this.searchInput.value);
+    this.searchInfo = p.createDiv({ cls: "er-search-info" });
+    this.searchList = p.createDiv({ cls: "er-search-list" });
+  }
+
+  private async chapterText(i: number): Promise<string> {
+    const hit = this.textCache.get(i);
+    if (hit !== undefined) return hit;
+    const item = this.book!.spine[i];
+    let text = "";
+    if (!item.mediaType.startsWith("image/")) {
+      try {
+        const d = parseChapter(decodeText(await this.zip!.read(item.path)), item.mediaType);
+        text = collectText(d.body).text;
+      } catch { /* unreadable chapter: no text */ }
+    }
+    this.textCache.set(i, text);
+    return text;
+  }
+
+  private async runSearch(query: string) {
+    const book = this.book;
+    if (!book) return;
+    const q = query.trim();
+    const token = ++this.searchToken;
+    this.searchList.empty();
+    this.query = q;
+    if (!q) { this.searchInfo.setText(""); this.highlightSearch(-1); return; }
+    let total = 0;
+    const LIMIT = 300;
+    for (let i = 0; i < book.spine.length && total < LIMIT; i++) {
+      this.searchInfo.setText(`Searching… ${i + 1}/${book.spine.length}`);
+      const text = await this.chapterText(i);
+      if (token !== this.searchToken) return;
+      const matches = findMatches(text, q);
+      if (matches.length) {
+        const title = chapterTitle(book, i) || `Section ${i + 1}`;
+        const group = this.searchList.createDiv({ cls: "er-search-group" });
+        group.createDiv({ cls: "er-search-chapter", text: title });
+        matches.slice(0, LIMIT - total).forEach((m, k) => {
+          total++;
+          this.resultRow(group, text, m, i, k, q);
+        });
+      }
+      if (i % 4 === 0) await sleep(0);
+    }
+    this.searchInfo.setText(total ? `${total >= LIMIT ? `First ${LIMIT}` : total} result${total === 1 ? "" : "s"}` : "No results");
+    this.highlightSearch(-1);
+  }
+
+  private resultRow(group: HTMLElement, text: string, m: Match, spine: number, ordinal: number, query: string) {
+    const sn = snippet(text, m);
+    const row = group.createDiv({ cls: "er-search-result" });
+    row.append(sn.before);
+    row.createEl("mark", { text: sn.match });
+    row.append(sn.after);
+    row.onclick = () => {
+      if (Platform.isMobile) this.closePanels();
+      this.pushHistory();
+      if (spine === this.index) { this.highlightSearch(ordinal); this.updateUi(); this.markMoved(); }
+      else void this.openChapter(spine, { search: { query, ordinal }, fraction: 0 });
+    };
+  }
+
+  /** Mark every match of the current search in this chapter; `active` is the one to scroll to (-1 for none). */
+  private highlightSearch(active: number) {
+    const doc = this.doc;
+    if (!doc) return;
+    const win = doc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...r: Range[]) => unknown }) | null;
+    const reg = win?.CSS?.highlights;
+    reg?.delete("er-search"); reg?.delete("er-search-active");
+    if (!this.query) return;
+    const { text, runs } = collectText(doc.body);
+    const matches = findMatches(text, this.query);
+    const ranges = matches.map((m) => this.rangeFor(doc, runs, m)).filter((r): r is Range => !!r);
+    if (reg && win?.Highlight) {
+      reg.set("er-search", new win.Highlight(...ranges));
+      if (active >= 0 && ranges[active]) reg.set("er-search-active", new win.Highlight(ranges[active]));
+    }
+    if (active >= 0 && ranges[active]) {
+      const r = ranges[active];
+      if (!reg) { const s = doc.getSelection(); s?.removeAllRanges(); s?.addRange(r); }
+      this.scrollToTarget(r, true);
+    }
+  }
+
+  private rangeFor(doc: Document, runs: { node: Text; start: number }[], m: Match): Range | null {
+    const find = (pos: number, atEnd: boolean) => {
+      let lo = 0, hi = runs.length - 1, ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = runs[mid];
+        if (atEnd ? r.start < pos : r.start <= pos) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      return ans < 0 ? null : { node: runs[ans].node, offset: pos - runs[ans].start };
+    };
+    const a = find(m.index, false), b = find(m.index + m.length, true);
+    if (!a || !b) return null;
+    try {
+      const r = doc.createRange();
+      r.setStart(a.node, Math.min(a.offset, a.node.length));
+      r.setEnd(b.node, Math.min(b.offset, b.node.length));
+      return r;
+    } catch { return null; }
+  }
+
+  // ------------------------------------------------------------------ settings panel
+
+  private buildSettingsPanel() {
+    const p = this.settingsPanel;
+    p.empty();
+    p.createDiv({ cls: "er-panel-title", text: "Reading" });
+
+    this.segmented(p, "Theme", "theme", [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]]);
+    this.segmented(p, "Layout", "mode", [["scroll", "Scroll"], ["page", "Pages"]]);
+    this.segmented(p, "Pages per view", "columns", [["1", "One"], ["2", "Two"]]);
+    this.segmented(p, "Look", "look", [["reading", "Reading"], ["book", "Book's own"]]);
+    this.slider2(p, "Text size", "fontSize", 60, 300, 5, (v) => `${v}%`);
+    const font = p.createDiv({ cls: "er-row", attr: { "data-row": "fontFamily" } });
+    font.createDiv({ cls: "er-row-label", text: "Font" });
+    const sel = font.createEl("select", { cls: "dropdown" });
+    for (const [v, t] of [["serif", "Serif"], ["sans", "Sans"], ["obsidian", "Obsidian's font"], ["mono", "Monospace"]] as const) sel.createEl("option", { value: v, text: t });
+    sel.onchange = () => this.change({ fontFamily: sel.value as ReaderSettings["fontFamily"] });
+    this.slider2(p, "Line spacing", "lineHeight", 1, 2.4, 0.1, (v) => v.toFixed(1));
+    this.slider2(p, "Margins", "margin", 0, 15, 1, (v) => `${v}%`);
+    p.createDiv({ cls: "er-hint", text: "Font and spacing apply to the reading look. In the book's own look only the size and margins change." });
+    this.refreshSettingsPanel();
+  }
+
+  private segmented<K extends keyof ReaderSettings>(p: HTMLElement, label: string, key: K, options: [string, string][]) {
+    const row = p.createDiv({ cls: "er-row", attr: { "data-row": key } });
+    row.createDiv({ cls: "er-row-label", text: label });
+    const seg = row.createDiv({ cls: "er-seg" });
+    for (const [value, text] of options) {
+      const b = seg.createEl("button", { text, attr: { "data-value": value, type: "button" } });
+      b.onclick = () => this.change({ [key]: key === "columns" ? Number(value) : value } as Partial<ReaderSettings>);
+    }
+  }
+
+  private slider2(p: HTMLElement, label: string, key: "fontSize" | "lineHeight" | "margin", min: number, max: number, step: number, fmt: (v: number) => string) {
+    const row = p.createDiv({ cls: "er-row", attr: { "data-row": key } });
+    const head = row.createDiv({ cls: "er-row-head" });
+    head.createDiv({ cls: "er-row-label", text: label });
+    const val = head.createDiv({ cls: "er-row-value" });
+    const input = row.createEl("input", { type: "range" });
+    input.min = String(min); input.max = String(max); input.step = String(step);
+    input.oninput = () => { val.setText(fmt(Number(input.value))); };
+    input.onchange = () => this.change({ [key]: Number(input.value) } as Partial<ReaderSettings>);
+    row.dataset.fmt = "1";
+    (row as HTMLElement & { _set?: (v: number) => void })._set = (v) => { input.value = String(v); val.setText(fmt(v)); };
+  }
+
+  private refreshSettingsPanel() {
+    const p = this.settingsPanel;
+    if (!p) return;
+    const s = this.s;
+    p.querySelectorAll<HTMLElement>(".er-seg").forEach((seg) => {
+      const key = (seg.parentElement as HTMLElement).dataset.row as keyof ReaderSettings;
+      seg.querySelectorAll("button").forEach((b) => b.toggleClass("is-active", b.dataset.value === String(s[key])));
+    });
+    (p.querySelector('[data-row="fontFamily"] select') as HTMLSelectElement | null)?.setAttribute("data-v", s.fontFamily);
+    const sel = p.querySelector('[data-row="fontFamily"] select') as HTMLSelectElement | null;
+    if (sel) sel.value = s.fontFamily;
+    for (const key of ["fontSize", "lineHeight", "margin"] as const) {
+      (p.querySelector(`[data-row="${key}"]`) as (HTMLElement & { _set?: (v: number) => void }) | null)?._set?.(s[key]);
+    }
+    p.toggleClass("is-book-look", s.look === "book");
+    p.toggleClass("is-scroll", s.mode === "scroll");
+  }
+
+  private change(patch: Partial<ReaderSettings>) {
+    void this.plugin.updateSettings(patch);
+  }
+}

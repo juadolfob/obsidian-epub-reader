@@ -1,0 +1,74 @@
+// Builds the CSS the reader injects into a chapter: theme, text settings and page layout.
+// Pure text in, text out, so it can be tested without a browser.
+
+import { FONT_STACKS } from "./settings.ts";
+import type { Colors, ReaderSettings } from "./settings.ts";
+
+export interface StyleEnv {
+  colors: Colors;
+  obsidianFont: string;      // Obsidian's own text font stack
+  width: number;             // width of the frame in px
+  height: number;            // height of the frame in px
+  paged: boolean;            // lay the chapter out in columns, one per page
+  dark?: boolean;            // tells scroll bars and form controls to go dark
+  writingMode?: string;      // the book's own writing mode (e.g. vertical-rl), kept in the reading look
+  direction?: string;        // the book's own text direction (rtl or ltr)
+  cols?: number;             // columns per page in page mode (2 on wide screens)
+  vpad?: number;             // top and bottom space in px (more on phones, where the bars float over the text)
+}
+
+const MONO = FONT_STACKS.mono;
+
+export interface PageGeometry { hm: number; gap: number; col: number; step: number; }
+
+/** Side margin, column width and the distance one page turn moves, for page mode. */
+export function pageGeometry(marginPct: number, width: number, cols: number): PageGeometry {
+  const hm = Math.max(cols > 1 ? 24 : 0, Math.round((width * marginPct) / 100));
+  const gap = cols > 1 ? Math.max(hm, 40) : 2 * hm;
+  const col = Math.max(120, Math.floor((width - 2 * hm - (cols - 1) * gap) / cols));
+  return { hm, gap, col, step: width - 2 * hm + gap };
+}
+
+export function buildCss(s: ReaderSettings, env: StyleEnv): string {
+  const { bg, fg, link } = env.colors;
+  const geo = pageGeometry(s.margin, env.width, env.paged ? env.cols ?? 1 : 1);
+  const hm = env.paged ? geo.hm : Math.round((env.width * s.margin) / 100);   // side margin in px
+  const vm = env.vpad ?? 20;                                          // top and bottom margin in px
+  const family = s.fontFamily === "obsidian" ? env.obsidianFont || FONT_STACKS.sans : FONT_STACKS[s.fontFamily];
+  const rule = `color-mix(in srgb, ${fg} 28%, transparent)`;
+  const tint = `color-mix(in srgb, ${fg} 8%, transparent)`;
+  const out: string[] = [];
+
+  out.push(`html{background:${bg};color:${fg};color-scheme:${env.dark ? "dark" : "light"};-webkit-text-size-adjust:100%}`);
+  out.push(`img,svg,video,canvas{max-width:100%}`);
+  out.push(`::highlight(er-search){background:#ffe066;color:#000}::highlight(er-search-active){background:#ff9f1c;color:#000}`);
+
+  if (s.look === "reading") {
+    out.push(`html{font-size:${(16 * s.fontSize) / 100}px;hyphens:auto}`);
+    if (env.writingMode && env.writingMode !== "horizontal-tb") out.push(`html,body{writing-mode:${env.writingMode}!important}`);
+    if (env.direction === "rtl") out.push(`html,body{direction:rtl}`);
+    out.push(`body{font-family:${family}!important;font-size:1rem!important;line-height:${s.lineHeight}!important;color:${fg}!important;background:transparent!important;overflow-wrap:break-word}`);
+    out.push(`body *{font-family:inherit!important;color:inherit!important;background-color:transparent!important}`);
+    out.push(`code,pre,kbd,samp,tt{font-family:${MONO}!important}`);
+    out.push(`a,a *{color:${link}!important}`);
+    out.push(`p{margin:0 0 .9em}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.4em 0 .6em;break-after:avoid}h1{font-size:1.7em}h2{font-size:1.4em}h3{font-size:1.2em}`);
+    out.push(`aside[epub\\:type~=footnote],aside[epub\\:type~=endnote],aside[role=doc-footnote],aside[role=doc-endnote]{display:none}`);
+    out.push(`img,svg{height:auto}figure{margin:1em 0;text-align:center}figcaption{font-size:.9em;opacity:.8}`);
+    out.push(`table{border-collapse:collapse;margin:1em auto;font-size:.95em;max-width:100%}th,td{border:1px solid ${rule};padding:.35em .6em;vertical-align:top}th{background:${tint}!important}`);
+    out.push(`blockquote{margin:1em 0 1em 1.2em;padding-left:1em;border-left:3px solid ${rule}}`);
+    out.push(`pre{white-space:pre-wrap;overflow-wrap:anywhere;background:${tint}!important;padding:.6em .8em;border-radius:6px}`);
+  } else {
+    out.push(`html{font-size:${s.fontSize}%}body{font-size:1rem!important}`);
+  }
+
+  if (env.paged) {
+    out.push(`html{padding:0!important;margin:0!important;overflow:hidden!important;height:${env.height}px!important}`);
+    out.push(`body{box-sizing:border-box!important;margin:0!important;max-width:none!important;width:${env.width}px!important;height:${env.height}px!important;padding:${vm}px ${hm}px!important;column-width:${geo.col}px!important;column-gap:${geo.gap}px!important;column-fill:auto!important;overflow:visible!important}`);
+    out.push(`img,svg,video{max-height:${env.height - 2 * vm}px;object-fit:contain}img,figure,table,pre,blockquote{break-inside:avoid}h1,h2,h3,h4,h5,h6{break-after:avoid}`);
+  } else {
+    out.push(`html{padding:0 ${hm}px!important}`);
+    out.push(`body{box-sizing:border-box;padding-top:${vm}px;padding-bottom:${vm}px}`);
+    if (s.look === "reading") out.push(`body{max-width:46rem;margin:0 auto}`);
+  }
+  return out.join("\n");
+}

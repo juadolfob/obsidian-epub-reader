@@ -1,0 +1,59 @@
+# EPUB Reader for Obsidian
+
+Open `.epub` books inside Obsidian, on desktop and on mobile, and read them the way the book was made: its own HTML,
+CSS, images and fonts, shown by the browser engine, one chapter at a time. No plain-text copy.
+
+## Using it
+
+Click an `.epub` file in the file list. That is all.
+
+- **Move:** arrow keys, Page Up/Down, Space, swipe, tap the left or right side of the page, the page arrows and
+  the slider in the bottom bar. In scroll mode, keep scrolling past the end of a chapter to go on to the next.
+- **Contents** (top left), **Search** (top right), **Reading settings** (top right, `Aa`).
+- **Footnotes** open in a pop-up. **Links** inside the book work, and a **Back** arrow returns you to where you were.
+  Tap a picture to enlarge it.
+- **Settings:** theme (follow Obsidian, light, sepia, dark), scroll or pages, one or two pages per view, the book's
+  own look or a reading look (font, size, line spacing, margins), text size.
+- **On a phone:** tap the middle of the page to hide or show the bars.
+- **Your place** is remembered per book, in a small file inside the vault (default `Read Faster/progress/`), so it
+  syncs with the vault. See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
+
+## What it shows
+
+Everything the book's HTML and CSS can say: bold, italics, small caps, colours, drop caps, lists, quotes, code,
+tables, images, SVG, MathML, ruby, embedded fonts (including the scrambled fonts many books use), right-to-left
+and vertical writing, and fixed-layout books page by page. EPUB 2 and 3, contents from the nav file or the NCX.
+
+Not in this version: audio and video, bookmarks, highlights and notes, a library view. DRM-protected books cannot be
+opened and show a message saying so.
+
+## Safe by design
+
+Each chapter is shown in a sandboxed frame with scripts switched off and a content policy that only allows pictures,
+fonts and styles that come from the book itself. Nothing is fetched from the internet. The plugin makes no network
+requests, uses no Node or Electron APIs (it runs on Android), and writes only the reading-place files.
+
+## Install
+
+- From Obsidian: Settings, Community plugins, Browse, search for "EPUB Reader" (once it is listed).
+- By hand: download `main.js`, `manifest.json` and `styles.css` from the latest release into
+  `<your vault>/.obsidian/plugins/epub-reader/`, then enable the plugin.
+
+## Develop
+
+```
+npm install
+npm run dev -- --vault "path/to/vault"   # rebuilds and copies into the vault on every change
+npm test                                 # unit tests for the parsing, progress, search and style code
+npm run typecheck
+```
+
+`tests/feature-book.ts` builds a book with every kind of content, for trying the reader by hand:
+`node tests/feature-book.ts "Feature Test Book.epub"`.
+
+Release: bump `version` in `manifest.json` and `package.json`, add it to `versions.json`, commit, then push a tag equal
+to the version (for example `0.1.1`). The workflow builds and creates the GitHub release.
+
+## Licence
+
+MIT
