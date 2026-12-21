@@ -6,7 +6,7 @@ import type { TFile, WorkspaceLeaf } from "obsidian";
 import type EpubReaderPlugin from "../main.ts";
 import { ZipReader } from "./zip.ts";
 import { chapterTitle, DrmError, loadEpub } from "./epub.ts";
-import type { EpubBook, SpineItem } from "./epub.ts";
+import type { EpubBook } from "./epub.ts";
 import { buildChapterHtml, collectText, parseChapter, Resources } from "./chapter.ts";
 import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
@@ -30,7 +30,7 @@ interface Target {
   silent?: boolean; // do not count this as the reader moving (used when restoring)
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 export class EpubView extends FileView {
   navigation = true;
@@ -92,6 +92,8 @@ export class EpubView extends FileView {
   private popup: HTMLElement | null = null;
   private lightbox: HTMLElement | null = null;
   private coverUrl: string | null = null;
+  private fontSelect: HTMLSelectElement | null = null;
+  private setters = new Map<string, (v: number) => void>();
 
   constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
     super(leaf);
@@ -185,7 +187,7 @@ export class EpubView extends FileView {
       this.showMessage(msg, true);
       return;
     }
-    const book = this.book!;
+    const book = this.book;
     this.hideMessage();
     this.stage.removeClass("er-loading");
     this.bookKey = { id: bookId(book.meta.identifier, book.meta.title || file.basename), title: book.meta.title || file.basename, author: book.meta.creators.join(", ") };
@@ -270,11 +272,8 @@ export class EpubView extends FileView {
     }
     if (token !== this.token) return;
 
-    const frame = document.createElement("iframe");
-    frame.className = "er-frame";
-    frame.setAttribute("sandbox", "allow-same-origin"); // no scripts, no forms, no popups
-    frame.style.visibility = "hidden";
-    this.wrap.appendChild(frame);
+    // sandbox: no scripts, no forms, no popups; same-origin only so the reader can measure it and handle taps
+    const frame = this.wrap.createEl("iframe", { cls: ["er-frame", "er-frame-hidden"], attr: { sandbox: "allow-same-origin" } });
     await new Promise<void>((done) => { frame.addEventListener("load", () => done(), { once: true }); frame.srcdoc = html; });
     if (token !== this.token) { frame.remove(); return; }
     const doc = frame.contentDocument;
@@ -294,7 +293,7 @@ export class EpubView extends FileView {
     if (token !== this.token) { frame.remove(); return; }
 
     this.layout(target);
-    frame.style.visibility = "visible";
+    frame.removeClass("er-frame-hidden");
     old?.remove();
     if (target.search) this.highlightSearch(target.search.ordinal);
     else if (this.query) this.highlightSearch(-1);
@@ -354,6 +353,7 @@ export class EpubView extends FileView {
       if (this.paged) {
         // The browser does not count the margin after the last column as scrollable, so the last page would sit
         // one margin off. A tiny invisible marker at the far end gives it the full width to scroll to.
+        // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
         const end = doc.createElement("div");
         end.id = "er-end";
         const far = (this.pageCount - 1) * this.geo.step + frame.clientWidth - 1;
@@ -395,7 +395,7 @@ export class EpubView extends FileView {
     const st = doc.getElementById("er-style");
     if (st) st.textContent = "html,body{margin:0;overflow:hidden}html{background:#fff}";
     const k = Math.min(this.wrap.clientWidth / w, this.wrap.clientHeight / h);
-    frame.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;max-width:none;transform:translate(-50%,-50%) scale(${k});visibility:visible`;
+    frame.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;max-width:none;transform:translate(-50%,-50%) scale(${k})`;
     this.wrap.style.background = this.colors().bg;
     this.pageCount = 1;
   }
@@ -623,8 +623,8 @@ export class EpubView extends FileView {
       case " ": this.turn(e.shiftKey ? -1 : 1); break;
       case "ArrowDown": if (this.paged || this.fixed) this.turn(1); else this.doc?.documentElement.scrollBy({ top: 60 }); break;
       case "ArrowUp": if (this.paged || this.fixed) this.turn(-1); else this.doc?.documentElement.scrollBy({ top: -60 }); break;
-      case "Home": this.openChapter(this.index, { fraction: 0 }); break;
-      case "End": this.openChapter(this.index, { end: true }); break;
+      case "Home": void this.openChapter(this.index, { fraction: 0 }); break;
+      case "End": void this.openChapter(this.index, { end: true }); break;
       default: handled = false;
     }
     if (handled) { e.preventDefault(); e.stopPropagation(); }
@@ -680,7 +680,7 @@ export class EpubView extends FileView {
     const type = `${a.getAttribute("epub:type") ?? ""} ${a.getAttribute("role") ?? ""}`;
     if (/noteref|doc-noteref/.test(type)) return true;
     const label = (a.textContent ?? "").trim();
-    return label.length <= 4 && /^[\[(]?(\d+|[ivxIVX]+|[*†‡§#])[\])]?\.?$/.test(label) && !!a.closest("sup,.footnote,.noteref,[class*=fn],[class*=note]");
+    return label.length <= 4 && /^[[(]?(\d+|[ivxIVX]+|[*†‡§#])[\])]?\.?$/.test(label) && !!a.closest("sup,.footnote,.noteref,[class*=fn],[class*=note]");
   }
 
   private async noteDoc(path: string): Promise<Document | null> {
@@ -722,7 +722,7 @@ export class EpubView extends FileView {
   /** A safe copy of a note: only simple text formatting, no links or ids. */
   private cleanNote(src: Element): DocumentFragment {
     const keep = new Set(["P", "EM", "I", "B", "STRONG", "SUP", "SUB", "BR", "UL", "OL", "LI", "BLOCKQUOTE", "CITE", "Q", "SMALL", "CODE"]);
-    const out = document.createDocumentFragment();
+    const out = createFragment();
     const walk = (from: Node, into: Node) => {
       from.childNodes.forEach((n) => {
         if (n.nodeType === Node.TEXT_NODE) { into.appendChild(document.createTextNode(n.textContent ?? "")); return; }
@@ -731,7 +731,7 @@ export class EpubView extends FileView {
         const type = `${e.getAttribute("epub:type") ?? ""} ${e.getAttribute("role") ?? ""}`;
         if (/backlink/.test(type) || /^(SCRIPT|STYLE)$/.test(e.tagName)) return;
         if (e.tagName === "A" && /^[↩↑⏎^]+$/.test((e.textContent ?? "").trim())) return;
-        if (keep.has(e.tagName)) { const c = document.createElement(e.tagName.toLowerCase()); into.appendChild(c); walk(e, c); }
+        if (keep.has(e.tagName)) { const c = createEl(e.tagName.toLowerCase() as keyof HTMLElementTagNameMap); into.appendChild(c); walk(e, c); }
         else walk(e, into);
       });
     };
@@ -970,6 +970,7 @@ export class EpubView extends FileView {
   private buildSettingsPanel() {
     const p = this.settingsPanel;
     p.empty();
+    this.setters.clear();
     p.createDiv({ cls: "er-panel-title", text: "Reading" });
 
     this.segmented(p, "Theme", "theme", [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]]);
@@ -980,6 +981,7 @@ export class EpubView extends FileView {
     const font = p.createDiv({ cls: "er-row", attr: { "data-row": "fontFamily" } });
     font.createDiv({ cls: "er-row-label", text: "Font" });
     const sel = font.createEl("select", { cls: "dropdown" });
+    this.fontSelect = sel;
     for (const [v, t] of [["serif", "Serif"], ["sans", "Sans"], ["obsidian", "Obsidian's font"], ["mono", "Monospace"]] as const) sel.createEl("option", { value: v, text: t });
     sel.onchange = () => this.change({ fontFamily: sel.value as ReaderSettings["fontFamily"] });
     this.slider2(p, "Line spacing", "lineHeight", 1, 2.4, 0.1, (v) => v.toFixed(1));
@@ -994,7 +996,7 @@ export class EpubView extends FileView {
     const seg = row.createDiv({ cls: "er-seg" });
     for (const [value, text] of options) {
       const b = seg.createEl("button", { text, attr: { "data-value": value, type: "button" } });
-      b.onclick = () => this.change({ [key]: key === "columns" ? Number(value) : value } as Partial<ReaderSettings>);
+      b.onclick = () => this.change({ [key]: key === "columns" ? Number(value) : value });
     }
   }
 
@@ -1006,9 +1008,8 @@ export class EpubView extends FileView {
     const input = row.createEl("input", { type: "range" });
     input.min = String(min); input.max = String(max); input.step = String(step);
     input.oninput = () => { val.setText(fmt(Number(input.value))); };
-    input.onchange = () => this.change({ [key]: Number(input.value) } as Partial<ReaderSettings>);
-    row.dataset.fmt = "1";
-    (row as HTMLElement & { _set?: (v: number) => void })._set = (v) => { input.value = String(v); val.setText(fmt(v)); };
+    input.onchange = () => this.change({ [key]: Number(input.value) });
+    this.setters.set(key, (v) => { input.value = String(v); val.setText(fmt(v)); });
   }
 
   private refreshSettingsPanel() {
@@ -1019,12 +1020,8 @@ export class EpubView extends FileView {
       const key = (seg.parentElement as HTMLElement).dataset.row as keyof ReaderSettings;
       seg.querySelectorAll("button").forEach((b) => b.toggleClass("is-active", b.dataset.value === String(s[key])));
     });
-    (p.querySelector('[data-row="fontFamily"] select') as HTMLSelectElement | null)?.setAttribute("data-v", s.fontFamily);
-    const sel = p.querySelector('[data-row="fontFamily"] select') as HTMLSelectElement | null;
-    if (sel) sel.value = s.fontFamily;
-    for (const key of ["fontSize", "lineHeight", "margin"] as const) {
-      (p.querySelector(`[data-row="${key}"]`) as (HTMLElement & { _set?: (v: number) => void }) | null)?._set?.(s[key]);
-    }
+    if (this.fontSelect) this.fontSelect.value = s.fontFamily;
+    for (const key of ["fontSize", "lineHeight", "margin"] as const) this.setters.get(key)?.(s[key]);
     p.toggleClass("is-book-look", s.look === "book");
     p.toggleClass("is-scroll", s.mode === "scroll");
   }

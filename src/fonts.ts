@@ -11,7 +11,7 @@ export async function deobfuscateFont(data: Uint8Array, kind: Obfuscation, ident
   let key: Uint8Array;
   let length: number;
   if (kind === "idpf") {
-    key = await sha1(new TextEncoder().encode(identifier.replace(/[ \u0009\u000d\u000a]/g, "")));
+    key = await sha1(new TextEncoder().encode([...identifier].filter((c) => !" \t\r\n".includes(c)).join("")));
     length = 1040;
   } else {
     const hex = identifier.replace(/^urn:uuid:/i, "").replace(/-/g, "");

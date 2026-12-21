@@ -114,6 +114,7 @@ export async function buildChapterHtml(ctx: Ctx, item: SpineItem): Promise<strin
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><style id="er-style"></style></head><body style="margin:0;text-align:center"><img src="${u}" style="max-width:100%"></body></html>`;
   }
   const doc = parseChapter(decodeText(await ctx.zip.read(path)), item.mediaType);
+  // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
   const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
 
   // Safety: no scripts, no embedded frames or plugins, no redirects, no base URL, no inline handlers.
@@ -125,6 +126,7 @@ export async function buildChapterHtml(ctx: Ctx, item: SpineItem): Promise<strin
   // The book's CSS: linked files and style blocks, kept in order and marked so the reading look can switch them off.
   for (const link of Array.from(doc.querySelectorAll("link[rel~=stylesheet]"))) {
     const href = link.getAttribute("href");
+    // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
     const style = doc.createElement("style");
     style.setAttribute("data-book", "");
     if (href && !isExternal(href)) style.textContent = await loadCss(ctx, resolveHref(path, href).path, 0);
@@ -163,12 +165,15 @@ export async function buildChapterHtml(ctx: Ctx, item: SpineItem): Promise<strin
     if (l) root.setAttribute("lang", l);
   }
   if (!doc.querySelector("meta[charset]")) {
+    // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
     const m = doc.createElement("meta"); m.setAttribute("charset", "utf-8"); head.prepend(m);
   }
+  // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
   const csp = doc.createElement("meta");
   csp.setAttribute("http-equiv", "Content-Security-Policy");
   csp.setAttribute("content", CSP);
   head.prepend(csp);
+  // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
   const er = doc.createElement("style");
   er.id = "er-style";
   head.append(er);

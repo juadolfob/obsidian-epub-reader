@@ -43,18 +43,25 @@ export function progressFileName(title: string, id: string): string {
 
 const clamp01 = (n: unknown): number => (typeof n === "number" && isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+
 /** Read a progress file's text. Returns null if it is not a valid progress file. */
-export function parseProgress(text: string): ProgressFile | null {
-  let o: any;
-  try { o = JSON.parse(text); } catch { return null; }
-  if (!o || o.format !== PROGRESS_FORMAT || typeof o.version !== "number" || !o.position || !o.book) return null;
-  const spine = Number(o.position.spine);
+export function parseProgress(content: string): ProgressFile | null {
+  let raw: unknown;
+  try { raw = JSON.parse(content); } catch { return null; }
+  if (!isRecord(raw) || raw.format !== PROGRESS_FORMAT || typeof raw.version !== "number") return null;
+  const { book, position } = raw;
+  if (!isRecord(book) || !isRecord(position)) return null;
+  const spine = Number(position.spine);
   return {
-    ...o,
-    book: { id: String(o.book.id ?? ""), title: String(o.book.title ?? ""), author: String(o.book.author ?? ""), path: String(o.book.path ?? "") },
-    position: { spine: Number.isInteger(spine) && spine >= 0 ? spine : 0, href: String(o.position.href ?? ""), fraction: clamp01(o.position.fraction) },
-    percent: clamp01(o.percent),
-    updated: typeof o.updated === "number" ? o.updated : 0,
+    ...raw,
+    format: PROGRESS_FORMAT,
+    version: raw.version,
+    book: { id: text(book.id), title: text(book.title), author: text(book.author), path: text(book.path) },
+    position: { spine: Number.isInteger(spine) && spine >= 0 ? spine : 0, href: text(position.href), fraction: clamp01(position.fraction) },
+    percent: clamp01(raw.percent),
+    updated: typeof raw.updated === "number" ? raw.updated : 0,
   };
 }
 

@@ -8,7 +8,7 @@ export default class EpubReaderPlugin extends Plugin {
 
   async onload() {
     // Phones read in pages by default; desktop scrolls. The saved choice wins.
-    const defaults = { ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll" } as ReaderSettings;
+    const defaults: ReaderSettings = { ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll" };
     this.settings = cleanSettings(await this.loadData(), defaults);
 
     this.registerView(VIEW_TYPE, (leaf) => new EpubView(leaf, this));
