@@ -1,7 +1,7 @@
-# Reading-place file (shared by EPUB Reader and Read Faster)
+# Reading-place file (shared by EPUB Book Reader and Read Faster)
 
 One small JSON file per book, kept **inside the vault** (default folder `Read Faster/progress/`, changeable in
-EPUB Reader's settings), so it syncs with the vault. It is not kept in `data.json`, which does not sync.
+EPUB Book Reader's settings), so it syncs with the vault. It is not kept in `data.json`, which does not sync.
 
 File name: `<title-slug>-<book id>.json`, for example `the-time-machine-k3j9x0a1b2.json`.
 The book id is a hash of the book's own identifier and title, so the same book has the same file on every
@@ -31,7 +31,7 @@ device, whatever the `.epub` file is called or where it is stored.
 ## Rules for anything that writes this file
 
 - Read the existing file first and keep every field you do not know. Read Faster adds its own fields
-  (for example a `readFaster` object with the word number, the words around it and the speed); EPUB Reader
+  (for example a `readFaster` object with the word number, the words around it and the speed); EPUB Book Reader
   leaves them alone.
 - Change `updated` whenever you change `position` or `percent`.
 - Write the whole file in one go (it is a few hundred bytes).
