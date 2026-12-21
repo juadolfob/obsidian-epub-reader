@@ -1,8 +1,8 @@
 {
   "name": "obsidian-epub-reader",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
-  "description": "EPUB Book Reader for Obsidian: shows each book the way it is made, on desktop and mobile.",
+  "description": "EPUB File Reader for Obsidian: shows each book the way it is made, on desktop and mobile.",
   "scripts": {
     "build": "node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --watch",

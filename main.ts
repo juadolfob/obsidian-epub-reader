@@ -15,14 +15,14 @@ export default class EpubReaderPlugin extends Plugin {
     try {
       this.registerExtensions(["epub"], VIEW_TYPE);
     } catch (e) {
-      new Notice("EPUB Book Reader: another plugin already opens .epub files. Turn that one off to read books here.");
-      console.error("EPUB Book Reader: could not register .epub", e);
+      new Notice("EPUB File Reader: another plugin already opens .epub files. Turn that one off to read books here.");
+      console.error("EPUB File Reader: could not register .epub", e);
     }
 
     this.addCommand({
       id: "check",
       name: "Check that the plugin is running",
-      callback: () => new Notice(`EPUB Book Reader is running on ${Platform.isMobile ? "mobile" : "desktop"}.`),
+      callback: () => new Notice(`EPUB File Reader is running on ${Platform.isMobile ? "mobile" : "desktop"}.`),
     });
     const inBook = (name: string, id: string, run: (v: EpubView) => void) =>
       this.addCommand({

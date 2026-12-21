@@ -1,4 +1,4 @@
-# EPUB Book Reader for Obsidian
+# EPUB File Reader for Obsidian
 
 Open `.epub` books inside Obsidian, on desktop and on mobile, and read them the way the book was made: its own HTML,
 CSS, images and fonts, shown by the browser engine, one chapter at a time. No plain-text copy.
@@ -35,7 +35,7 @@ requests, uses no Node or Electron APIs (it runs on Android), and writes only th
 
 ## Install
 
-- From Obsidian: Settings, Community plugins, Browse, search for "EPUB Book Reader" (once it is listed).
+- From Obsidian: Settings, Community plugins, Browse, search for "EPUB File Reader" (once it is listed).
 - By hand: download `main.js`, `manifest.json` and `styles.css` from the latest release into
   `<your vault>/.obsidian/plugins/epub-reader/`, then enable the plugin.
 

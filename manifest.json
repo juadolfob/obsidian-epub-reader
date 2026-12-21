@@ -1,7 +1,7 @@
 {
   "id": "epub-reader",
-  "name": "EPUB Book Reader",
-  "version": "0.1.1",
+  "name": "EPUB File Reader",
+  "version": "0.1.2",
   "minAppVersion": "1.4.0",
   "description": "Read EPUB books in Obsidian on desktop and mobile, shown the way the book is made, with your reading place saved in the vault.",
   "author": "juadolfob",
