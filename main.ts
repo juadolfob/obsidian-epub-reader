@@ -1,4 +1,5 @@
 import { Notice, Platform, Plugin, PluginSettingTab, Setting } from "obsidian";
+import type { SettingDefinitionItem } from "obsidian";
 import { EpubView, VIEW_TYPE } from "./src/view.ts";
 import { cleanSettings, DEFAULT_SETTINGS } from "./src/settings.ts";
 import type { ReaderSettings } from "./src/settings.ts";
@@ -51,27 +52,45 @@ export default class EpubReaderPlugin extends Plugin {
   }
 }
 
+const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. It is inside your vault, so it syncs with it. See PROGRESS-FORMAT.md in the plugin's source for the format.";
+const RESET_DESC = "Back to the default theme, text size, font, spacing and margins.";
+
 class EpubReaderSettingTab extends PluginSettingTab {
   constructor(private plugin: EpubReaderPlugin) {
     super(plugin.app, plugin);
   }
 
+  private async reset() {
+    const keep = this.plugin.settings.progressFolder;
+    await this.plugin.updateSettings({ ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll", progressFolder: keep });
+    new Notice("Reading settings reset.");
+  }
+
+  // Obsidian 1.13 and later: declarative settings, so they show up in the settings search.
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [
+      { name: "Reading place folder", desc: FOLDER_DESC, control: { type: "text", key: "progressFolder", placeholder: DEFAULT_SETTINGS.progressFolder } },
+      { name: "Reset reading settings", desc: RESET_DESC, action: () => void this.reset() },
+    ];
+  }
+
+  setControlValue(key: string, value: unknown): Promise<void> {
+    return this.plugin.updateSettings({ [key]: value });
+  }
+
+  // Older Obsidian (before 1.13) draws the tab this way instead.
   display() {
     const { containerEl } = this;
     containerEl.empty();
     new Setting(containerEl)
       .setName("Reading place folder")
-      .setDesc("Where the small file that remembers your place in each book is kept. It is inside your vault, so it syncs with it. See PROGRESS-FORMAT.md in the plugin's source for the format.")
+      .setDesc(FOLDER_DESC)
       .addText((t) =>
         t.setPlaceholder(DEFAULT_SETTINGS.progressFolder).setValue(this.plugin.settings.progressFolder).onChange((v) => this.plugin.updateSettings({ progressFolder: v })),
       );
     new Setting(containerEl)
       .setName("Reset reading settings")
-      .setDesc("Back to the default theme, text size, font, spacing and margins.")
-      .addButton((b) => b.setButtonText("Reset").onClick(async () => {
-        const keep = this.plugin.settings.progressFolder;
-        await this.plugin.updateSettings({ ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll", progressFolder: keep });
-        new Notice("Reading settings reset.");
-      }));
+      .setDesc(RESET_DESC)
+      .addButton((b) => b.setButtonText("Reset").onClick(() => void this.reset()));
   }
 }

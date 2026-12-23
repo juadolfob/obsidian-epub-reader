@@ -25,7 +25,7 @@ device, whatever the `.epub` file is called or where it is stored.
 | `position.spine` | Index of the chapter in the book's reading order (0 is the first). |
 | `position.href` | That chapter's file inside the EPUB. If the index no longer matches, the reader finds the chapter by this. |
 | `position.fraction` | 0 to 1, how far into the chapter the top of the page is. |
-| `percent` | 0 to 1 over the whole book, weighting each chapter by its size. |
+| `percent` | 0 to 1 over the whole book, weighting each chapter by its size: 0 on the first screen, 1 on the last. |
 | `updated` | Milliseconds since 1970 (UTC). **The newest file wins** when two devices disagree. |
 
 ## Rules for anything that writes this file

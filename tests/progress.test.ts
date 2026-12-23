@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookId, locatePercent, makeProgress, newest, overallPercent, parseProgress, progressFileName, resolveSpineIndex, serializeProgress } from "../src/progress.ts";
+import { bookId, locatePercent, makeProgress, newest, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, serializeProgress } from "../src/progress.ts";
 import { findMatches, snippet } from "../src/search.ts";
 import { findImports, modernizeCss, rewriteUrls } from "../src/css.ts";
 import { buildCss, pageGeometry } from "../src/style.ts";
@@ -47,12 +47,45 @@ test("progress: ids and file names are stable and safe", () => {
 
 test("percent: weighted by chapter size, and back again", () => {
   const sizes = [100, 300, 600];
-  assert.equal(overallPercent(sizes, 0, 0), 0);
-  assert.equal(overallPercent(sizes, 1, 0.5), 0.25);
-  assert.equal(overallPercent(sizes, 2, 1), 1);
+  // one screen is a tenth of each chapter; the top of the screen over the most it can be
+  assert.equal(overallPercent(sizes, 0, 0, 0.1), 0);
+  assert.equal(Math.round(overallPercent(sizes, 1, 0.5, 0.1) * 1000), 258); // (100+150)/1000 / (1-0.03)
+  assert.equal(overallPercent(sizes, 2, 0.9, 0.1), 1);
   assert.deepEqual(locatePercent(sizes, 0.25), { index: 1, fraction: 0.5 });
   assert.deepEqual(locatePercent(sizes, 1), { index: 2, fraction: 1 });
   assert.deepEqual(locatePercent(sizes, 0), { index: 0, fraction: 0 });
+});
+
+test("percent: like a scroll bar over the whole book, 0% on the first screen and 100% on the last", () => {
+  const sizes = [1050, 1196, 1012]; // Reading Test Book: three one-page chapters
+  const at = (i: number) => Math.round(overallPercent(sizes, i, 0, 1) * 100);
+  assert.deepEqual([at(0), at(1), at(2)], [0, 51, 100]);
+  // longer chapters: first page of the book 0, last page of the last chapter 100, and it never goes backwards
+  const long = [1000, 4000, 5000];
+  const walk: number[] = [];
+  long.forEach((size, i) => { const pages = Math.max(1, Math.round(size / 500)); for (let p = 0; p < pages; p++) { const v = pageView(p, pages); walk.push(overallPercent(long, i, v.top, v.view)); } });
+  assert.equal(walk[0], 0);
+  assert.equal(walk[walk.length - 1], 1);
+  for (let i = 1; i < walk.length; i++) assert.ok(walk[i] >= walk[i - 1], `step ${i}`);
+  // a book that fits on one screen
+  assert.equal(overallPercent([500], 0, 0, 1), 1);
+  assert.equal(overallPercent([0], 0, 0, 1), 0);
+});
+
+test("pages: top of a page and its inverse agree for every page", () => {
+  for (const count of [1, 2, 3, 7, 10]) {
+    for (let page = 0; page < count; page++) assert.equal(pageForTop(pageView(page, count).top, count), page);
+  }
+  assert.deepEqual(pageView(1, 4), { top: 0.25, view: 0.25 });
+  assert.equal(pageForTop(1, 5), 4);
+});
+
+test("slider: a percent finds a chapter, 100% is the very end", () => {
+  const sizes = [1050, 1196, 1012];
+  assert.equal(locateScreen(sizes, 0, 0.3).index, 0);
+  assert.equal(locateScreen(sizes, 0.55, 0.37).index, 1);
+  assert.deepEqual(locateScreen(sizes, 1, 0.3), { index: 2, fraction: 1, end: true });
+  assert.equal(locateScreen(sizes, 0.9999, 0.3).end, true);
 });
 
 test("spine index survives a changed order", () => {
@@ -95,6 +128,28 @@ test("settings: invalid values are repaired", () => {
   assert.equal(s.columns, 1);
   assert.equal(cleanSettings({ columns: 2 }).columns, 2);
   assert.equal(cleanSettings({ columns: 7 }).columns, 1);
+});
+
+test("settings: margins go up to 40% per side and no further", () => {
+  assert.equal(cleanSettings({ margin: 40 }).margin, 40);
+  assert.equal(cleanSettings({ margin: 25 }).margin, 25);
+  assert.equal(cleanSettings({ margin: 41 }).margin, 40);
+  assert.equal(cleanSettings({ margin: 9999 }).margin, 40);
+  assert.equal(cleanSettings({ margin: "wide" }).margin, DEFAULT_SETTINGS.margin);
+});
+
+test("style: big margins still leave readable text", () => {
+  assert.deepEqual(pageGeometry(40, 1000, 1), { hm: 400, gap: 800, col: 200, step: 1000 - 800 + 800 });
+  // on a phone 40% would leave 75px of text: the margin is held back so ~160px remain
+  const phone = pageGeometry(40, 375, 1);
+  assert.equal(375 - 2 * phone.hm, 161);
+  assert.equal(phone.step, 375);
+  // two columns keep 120px each
+  const two = pageGeometry(40, 1000, 2);
+  assert.ok(two.col >= 120 && two.hm >= 24);
+  assert.ok(two.step > 0);
+  const env = { colors: THEMES.light, obsidianFont: "", width: 375, height: 600, paged: false };
+  assert.match(buildCss({ ...DEFAULT_SETTINGS, look: "reading", margin: 40 }, env), /html\{padding:0 107px!important\}/);
 });
 
 test("style: page mode uses columns, scroll mode does not; book look keeps the book's CSS free", () => {

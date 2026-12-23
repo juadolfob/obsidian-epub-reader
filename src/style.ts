@@ -23,7 +23,9 @@ export interface PageGeometry { hm: number; gap: number; col: number; step: numb
 
 /** Side margin, column width and the distance one page turn moves, for page mode. */
 export function pageGeometry(marginPct: number, width: number, cols: number): PageGeometry {
-  const hm = Math.max(cols > 1 ? 24 : 0, Math.round((width * marginPct) / 100));
+  // Never let the margins eat the text: keep at least ~160px of text (120px per column) whatever the slider says.
+  const room = cols > 1 ? Math.floor((width - 120 * cols) / 3) : Math.floor((width - 160) / 2);
+  const hm = Math.max(cols > 1 ? 24 : 0, Math.min(Math.round((width * marginPct) / 100), room));
   const gap = cols > 1 ? Math.max(hm, 40) : 2 * hm;
   const col = Math.max(120, Math.floor((width - 2 * hm - (cols - 1) * gap) / cols));
   return { hm, gap, col, step: width - 2 * hm + gap };
@@ -32,7 +34,7 @@ export function pageGeometry(marginPct: number, width: number, cols: number): Pa
 export function buildCss(s: ReaderSettings, env: StyleEnv): string {
   const { bg, fg, link } = env.colors;
   const geo = pageGeometry(s.margin, env.width, env.paged ? env.cols ?? 1 : 1);
-  const hm = env.paged ? geo.hm : Math.round((env.width * s.margin) / 100);   // side margin in px
+  const hm = geo.hm;                                                  // side margin in px
   const vm = env.vpad ?? 20;                                          // top and bottom margin in px
   const family = s.fontFamily === "obsidian" ? env.obsidianFont || FONT_STACKS.sans : FONT_STACKS[s.fontFamily];
   const rule = `color-mix(in srgb, ${fg} 28%, transparent)`;

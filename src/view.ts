@@ -12,9 +12,9 @@ import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
 import { buildCss, pageGeometry } from "./style.ts";
 import type { PageGeometry } from "./style.ts";
-import { THEMES } from "./settings.ts";
+import { MAX_MARGIN, THEMES } from "./settings.ts";
 import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
-import { bookId, locatePercent, makeProgress, overallPercent, resolveSpineIndex } from "./progress.ts";
+import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpineIndex, locateScreen } from "./progress.ts";
 import type { ProgressFile } from "./progress.ts";
 import { findMatches, snippet } from "./search.ts";
 import type { Match } from "./search.ts";
@@ -24,6 +24,7 @@ export const VIEW_TYPE = "epub-reader-view";
 
 interface Target {
   fraction?: number;
+  top?: boolean;        // `fraction` is where the top of the screen is, as a share of the whole chapter (from the slider)
   fragment?: string;
   end?: boolean;
   search?: { query: string; ordinal: number };
@@ -133,9 +134,10 @@ export class EpubView extends FileView {
     this.slider.oninput = () => { this.statusEl.setText(`${Math.round(Number(this.slider.value) / 10)}%`); };
     this.slider.onchange = () => {
       if (!this.book) return;
-      const loc = locatePercent(this.weights, Number(this.slider.value) / 1000);
+      const share = this.book ? (this.weights[this.index] ?? 0) * this.getView().view / Math.max(1, this.weights.reduce((a, b) => a + b, 0)) : 0;
+      const loc = locateScreen(this.weights, Number(this.slider.value) / 1000, share);
       this.pushHistory();
-      void this.openChapter(loc.index, { fraction: loc.fraction });
+      void this.openChapter(loc.index, loc.end ? { end: true } : { fraction: loc.fraction, top: true });
     };
     const row = bottom.createDiv({ cls: "er-bottom-row" });
     this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
@@ -158,6 +160,11 @@ export class EpubView extends FileView {
     });
     ro.observe(this.wrap);
     this.register(() => ro.disconnect());
+    // Coming back to this tab (or to the window): the page should have the keyboard again.
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+      if (leaf?.view === this) window.setTimeout(() => { if (this.hasKeyboard(this.frame)) this.focusReader(); }, 50);
+    }));
+    this.registerDomEvent(window, "focus", () => { if (this.app.workspace.getActiveViewOfType(EpubView) === this && this.hasKeyboard(this.frame)) this.focusReader(); });
     this.registerEvent(this.app.workspace.on("css-change", () => { if (this.s.theme === "auto") this.relayout(); }));
   }
 
@@ -280,6 +287,9 @@ export class EpubView extends FileView {
     if (!doc || !doc.body) { frame.remove(); return; }
 
     const old = this.frame;
+    // Removing the frame that has the keyboard focus drops focus to the page body, outside this view: keys and
+    // wheel would then do nothing until the reader is clicked. Remember it so it can be handed to the new frame.
+    const keep = this.hasKeyboard(old);
     this.frame = frame; this.doc = doc; this.index = index;
     this.fixed = item.fixedLayout || book.fixedLayout;
     this.settling = true;
@@ -295,6 +305,7 @@ export class EpubView extends FileView {
     this.layout(target);
     frame.removeClass("er-frame-hidden");
     old?.remove();
+    if (keep) this.focusReader();
     if (target.search) this.highlightSearch(target.search.ordinal);
     else if (this.query) this.highlightSearch(-1);
     this.updateUi();
@@ -353,12 +364,11 @@ export class EpubView extends FileView {
       if (this.paged) {
         // The browser does not count the margin after the last column as scrollable, so the last page would sit
         // one margin off. A tiny invisible marker at the far end gives it the full width to scroll to.
-        // eslint-disable-next-line obsidianmd/prefer-create-el -- the element belongs to the book's own document
-        const end = doc.createElement("div");
-        end.id = "er-end";
         const far = (this.pageCount - 1) * this.geo.step + frame.clientWidth - 1;
-        end.setAttribute("style", `position:absolute;top:0;width:1px;height:1px;pointer-events:none;${this.sign() > 0 ? "left" : "right"}:${far}px`);
-        doc.body.append(end);
+        doc.body.append(createDiv({ attr: {
+          id: "er-end",
+          style: `position:absolute;top:0;width:1px;height:1px;pointer-events:none;${this.sign() > 0 ? "left" : "right"}:${far}px`,
+        } }));
       }
     }
 
@@ -367,7 +377,7 @@ export class EpubView extends FileView {
       const t = doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0];
       if (t) this.scrollToTarget(t); else this.setFraction(0);
     } else if (target.end) this.setFraction(1);
-    else this.setFraction(target.fraction ?? 0);
+    else this.setFraction(target.fraction ?? 0, !!target.top);
   }
 
   /** Obsidian's status bar can float over the bottom of the pane; keep our bottom bar clear of it. */
@@ -432,12 +442,36 @@ export class EpubView extends FileView {
     return max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0;
   }
 
-  private setFraction(f: number) {
+  /** Where the screen is in this chapter: `top` of it (0..1) and how much of the chapter it `view`s (0..1). */
+  private getView(): { top: number; view: number } {
+    const el = this.doc?.documentElement;
+    if (!el || this.fixed) return { top: 0, view: 1 };
+    if (this.paged) return pageView(this.page, this.pageCount);
+    const vert = this.vertical;
+    const total = vert ? el.scrollWidth : el.scrollHeight, shown = vert ? el.clientWidth : el.clientHeight;
+    const max = total - shown;
+    if (max <= 1) return { top: 0, view: 1 };
+    const pos = Math.min(max, Math.abs(vert ? el.scrollLeft : el.scrollTop));
+    return { top: (pos >= max - 2 ? max : pos) / total, view: shown / total };
+  }
+
+  private percentNow(): number {
+    const { top, view } = this.getView();
+    return overallPercent(this.weights, this.index, top, view);
+  }
+
+  private atBookEnd(): boolean {
+    const { top, view } = this.getView();
+    return !!this.book && this.index >= this.book.spine.length - 1 && top + view >= 1 - 1e-6;
+  }
+
+  private setFraction(f: number, byTop = false) {
     const doc = this.doc;
     if (!doc || this.fixed) return;
     const el = doc.documentElement;
     f = Math.min(1, Math.max(0, f));
-    if (this.paged) { this.goPage(Math.round(f * (this.pageCount - 1)), true); return; }
+    if (this.paged) { this.goPage(byTop ? pageForTop(f, this.pageCount) : Math.round(f * (this.pageCount - 1)), true); return; }
+    if (byTop && !this.vertical) { el.scrollTop = f * el.scrollHeight; return; }
     if (this.vertical) {
       const max = el.scrollWidth - el.clientWidth;
       el.scrollLeft = f * max * (this.bookWriting === "vertical-rl" ? -1 : 1);
@@ -469,6 +503,22 @@ export class EpubView extends FileView {
     }
   }
 
+  /** True if the keyboard focus is in the given frame, nowhere in particular, or in this view's own page controls. */
+  private hasKeyboard(frame: HTMLIFrameElement | null): boolean {
+    if (this.app.workspace.getActiveViewOfType(EpubView) !== this) return false; // another tab has the keyboard
+    const a = document.activeElement;
+    if (!a || a === document.body || a === frame || a === this.slider) return true;
+    return !!frame && (frame.contentDocument?.hasFocus() ?? false);
+  }
+
+  /** Give the keyboard to the page so arrow keys, space and page keys work without clicking first. */
+  private focusReader() {
+    const a = document.activeElement;
+    if (a && this.root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a !== this.slider) return; // typing somewhere
+    if (this.frame && !this.frame.hasClass("er-frame-hidden")) this.frame.contentWindow?.focus();
+    else this.root.focus({ preventScroll: true });
+  }
+
   /** Left (-1) or right (1) arrow: in a right-to-left book, left is forward. */
   private turnSide(side: 1 | -1) { this.turn((side * this.sign()) as 1 | -1); }
 
@@ -486,7 +536,11 @@ export class EpubView extends FileView {
     }
     const el = doc.documentElement;
     if (this.vertical) {
-      el.scrollBy({ left: -dir * el.clientWidth * 0.9 * (this.bookWriting === "vertical-lr" ? -1 : 1), behavior: "smooth" });
+      // Lines run top to bottom and the reader moves sideways. At the end of the chapter, go on to the next one.
+      const max = el.scrollWidth - el.clientWidth, pos = Math.abs(el.scrollLeft);
+      if (dir > 0 && pos >= max - 2) void this.openChapter(this.index + 1, { fraction: 0 });
+      else if (dir < 0 && pos <= 1 && this.index > 0) void this.openChapter(this.index - 1, { end: true });
+      else el.scrollBy({ left: -dir * el.clientWidth * 0.9 * (this.bookWriting === "vertical-lr" ? -1 : 1), behavior: "smooth" });
       return;
     }
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
@@ -501,17 +555,19 @@ export class EpubView extends FileView {
     const book = this.book;
     if (!book) return;
     const f = this.getFraction();
-    const pct = overallPercent(this.weights, this.index, f);
+    const pct = this.percentNow();
     const title = chapterTitle(book, this.index);
     let text = title ? `${title} · ` : "";
     if (this.paged || this.fixed) text += this.fixed ? `Page ${this.index + 1} of ${book.spine.length} · ` : `Page ${this.page + 1} of ${this.pageCount} · `;
     text += `${Math.round(pct * 100)}%`;
     this.statusEl.setText(text);
     this.slider.value = String(Math.round(pct * 1000));
-    const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && f >= 1;
+    const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
     const rtl = this.sign() < 0;
     this.prevPg.disabled = rtl ? atEnd : atStart;
     this.nextPg.disabled = rtl ? atStart : atEnd;
+    // A button that just turned off cannot keep the keyboard: hand it back to the page.
+    if (document.activeElement === this.prevPg && this.prevPg.disabled || document.activeElement === this.nextPg && this.nextPg.disabled) this.focusReader();
     this.tocPanel.querySelectorAll(".er-toc-item").forEach((n) => n.removeClass("is-current"));
     let cur: Element | null = null;
     this.tocPanel.querySelectorAll<HTMLElement>(".er-toc-item").forEach((n) => { if (Number(n.dataset.spine) <= this.index) cur = n; });
@@ -530,7 +586,7 @@ export class EpubView extends FileView {
     if (!book || !this.dirty || !this.file) return;
     this.dirty = false;
     const f = this.getFraction();
-    const pct = overallPercent(this.weights, this.index, f);
+    const pct = this.percentNow();
     const key = `${this.index}:${f.toFixed(4)}`;
     if (key === this.lastSaved) return;
     this.lastSaved = key;
@@ -803,7 +859,10 @@ export class EpubView extends FileView {
   private closePanels(): boolean {
     let any = this.closeLightbox();
     for (const p of [this.tocPanel, this.searchPanel, this.settingsPanel]) {
-      if (p?.hasClass("is-open")) { p.removeClass("is-open"); any = true; }
+      if (p?.hasClass("is-open")) {
+        p.removeClass("is-open"); any = true;
+        if (p.contains(document.activeElement)) this.focusReader(); // the panel is gone, so is the focus inside it
+      }
     }
     return any;
   }
@@ -985,7 +1044,7 @@ export class EpubView extends FileView {
     for (const [v, t] of [["serif", "Serif"], ["sans", "Sans"], ["obsidian", "Obsidian's font"], ["mono", "Monospace"]] as const) sel.createEl("option", { value: v, text: t });
     sel.onchange = () => this.change({ fontFamily: sel.value as ReaderSettings["fontFamily"] });
     this.slider2(p, "Line spacing", "lineHeight", 1, 2.4, 0.1, (v) => v.toFixed(1));
-    this.slider2(p, "Margins", "margin", 0, 15, 1, (v) => `${v}%`);
+    this.slider2(p, "Margins", "margin", 0, MAX_MARGIN, 1, (v) => `${v}%`);
     p.createDiv({ cls: "er-hint", text: "Font and spacing apply to the reading look. In the book's own look only the size and margins change." });
     this.refreshSettingsPanel();
   }

@@ -13,7 +13,7 @@ export interface ReaderSettings {
   fontSize: number;      // percent of normal: 60..300
   fontFamily: FontChoice;
   lineHeight: number;    // 1.0..2.4
-  margin: number;        // percent of the width, each side: 0..15
+  margin: number;        // percent of the width, each side: 0..40
   progressFolder: string; // where the per-book progress files go
 }
 
@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   margin: 5,
   progressFolder: "Read Faster/progress",
 };
+
+export const MAX_MARGIN = 40; // percent of the width on each side
 
 const num = (v: unknown, lo: number, hi: number, d: number) =>
   typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
@@ -45,7 +47,7 @@ export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_S
     fontSize: num(o.fontSize, 60, 300, defaults.fontSize),
     fontFamily: pick(o.fontFamily, ["serif", "sans", "obsidian", "mono"] as const, defaults.fontFamily),
     lineHeight: num(o.lineHeight, 1, 2.4, defaults.lineHeight),
-    margin: num(o.margin, 0, 15, defaults.margin),
+    margin: num(o.margin, 0, MAX_MARGIN, defaults.margin),
     progressFolder: folder,
   };
 }

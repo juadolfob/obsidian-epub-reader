@@ -94,14 +94,47 @@ export function newest(a: ProgressFile | null, b: ProgressFile | null): Progress
   return b.updated > a.updated ? b : a;
 }
 
-/** Percent of the whole book (0..1) given each chapter's weight and the place in one chapter. */
-export function overallPercent(sizes: number[], index: number, fraction: number): number {
+/**
+ * Percent of the whole book (0..1), like a scroll bar for the whole book: the first screen is 0% and the last
+ * screen is 100%, however short the chapters are.
+ * `top` is how far down the chapter the top of the screen is (0..1) and `view` is how much of the chapter the
+ * screen shows (a chapter that fits on one screen has top 0 and view 1). The top of the screen, as a share of
+ * the book, is divided by the most it can ever be (the book minus one screen).
+ */
+export function overallPercent(sizes: number[], index: number, top: number, view: number): number {
   const total = sizes.reduce((a, b) => a + b, 0);
   if (total <= 0) return 0;
   let before = 0;
   for (let i = 0; i < index && i < sizes.length; i++) before += sizes[i];
-  const here = (sizes[index] ?? 0) * clamp01(fraction);
-  return clamp01((before + here) / total);
+  const size = sizes[index] ?? 0;
+  const t = clamp01(top), v = clamp01(view);
+  const share = (size * v) / total;            // how much of the book one screen is
+  if (share >= 1) return 1;                    // the whole book fits on one screen
+  return clamp01(((before + size * t) / total) / (1 - share));
+}
+
+/** Page mode: the chapter fraction at the top of page `page` (0-based) of `count`, and the share one page shows. */
+export function pageView(page: number, count: number): { top: number; view: number } {
+  const n = Math.max(1, count);
+  return { top: clamp01(page / n), view: 1 / n };
+}
+
+/** The page whose top is at `top` of the chapter (inverse of the above). */
+export function pageForTop(top: number, count: number): number {
+  const n = Math.max(1, count);
+  return Math.min(n - 1, Math.max(0, Math.floor(clamp01(top) * n + 1e-9)));
+}
+
+/** From a percent of the book (as above) to a chapter and the place at the top of the screen. `share` = one screen of the book. */
+export function locateScreen(sizes: number[], percent: number, share: number): { index: number; fraction: number; end: boolean } {
+  const p = clamp01(percent);
+  if (p >= 0.995) return { index: Math.max(0, sizes.length - 1), fraction: 1, end: true };
+  return { ...locatePercent(sizes, p * (1 - clamp01(share))), end: false };
+}
+
+/** The reverse: which page shows up to `seen` of the chapter at its bottom edge. */
+export function pageForSeen(seen: number, count: number): number {
+  return Math.min(Math.max(1, count) - 1, Math.max(0, Math.ceil(clamp01(seen) * count - 1e-9) - 1));
 }
 
 /** The reverse: which chapter and how far into it a percent of the book falls. */
