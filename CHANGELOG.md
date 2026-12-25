@@ -2,6 +2,10 @@
 
 What changed in each release. Newest first.
 
+## 0.2.2 (2026-12-25)
+
+- The three-dot menu opens on books, with the usual file actions (rename, move, delete, bookmark and more).
+
 ## 0.2.1 (2026-12-25)
 
 - Text size, line spacing and margins change the page while you move the slider.

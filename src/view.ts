@@ -2,7 +2,7 @@
 // pages, contents, search, footnotes, images, settings and the saved place.
 
 import { FileView, Notice, Platform, setIcon } from "obsidian";
-import type { TFile, WorkspaceLeaf } from "obsidian";
+import type { TFile, WorkspaceLeaf, Menu } from "obsidian";
 import type EpubReaderPlugin from "../main.ts";
 import { ZipReader } from "./zip.ts";
 import { chapterTitle, DrmError, loadEpub } from "./epub.ts";
@@ -150,6 +150,12 @@ export class EpubView extends FileView {
   getViewType() { return VIEW_TYPE; }
   getIcon() { return "book-open"; }
   canAcceptExtension(ext: string) { return ext.toLowerCase() === "epub"; }
+
+  /** The three-dot menu: a plugin's view has to ask for the file actions (rename, move, delete ...), or it stays empty. */
+  onPaneMenu(menu: Menu, source: string) {
+    super.onPaneMenu(menu, source);
+    if (this.file) this.app.workspace.trigger("file-menu", menu, this.file, source, this.leaf);
+  }
   private get s(): ReaderSettings { return this.plugin.settings; }
 
   // ------------------------------------------------------------------ building the view
