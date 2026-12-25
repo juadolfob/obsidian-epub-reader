@@ -61,6 +61,7 @@ export function buildCss(s: ReaderSettings, env: StyleEnv): string {
     out.push(`pre{white-space:pre-wrap;overflow-wrap:anywhere;background:${tint}!important;padding:.6em .8em;border-radius:6px}`);
   } else {
     out.push(`html{font-size:${s.fontSize}%}body{font-size:1rem!important}`);
+    if (env.dark || s.theme === "sepia") out.push(`body{background:transparent!important}`);   // the theme's page, not the book's paper
   }
 
   if (env.paged) {

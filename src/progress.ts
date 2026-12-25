@@ -119,6 +119,15 @@ export function pageView(page: number, count: number): { top: number; view: numb
   return { top: clamp01(page / n), view: 1 / n };
 }
 
+/** Scrolling has no pages, so count screenfuls: which one is showing, and how many the chapter has. */
+export function screenOf(top: number, view: number): { page: number; count: number } {
+  const v = clamp01(view);
+  if (v <= 0 || v >= 1) return { page: 1, count: 1 };
+  const count = Math.max(1, Math.ceil(1 / v - 0.05));
+  if (top + v >= 1 - 1e-6) return { page: count, count };
+  return { page: Math.min(count, Math.floor(clamp01(top) / v + 0.05) + 1), count };
+}
+
 /** The page whose top is at `top` of the chapter (inverse of the above). */
 export function pageForTop(top: number, count: number): number {
   const n = Math.max(1, count);

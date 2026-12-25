@@ -2,6 +2,16 @@
 
 What changed in each release. Newest first.
 
+## 0.2.0 (2026-12-25)
+
+- The page follows the slider while you drag it.
+- The line under the slider shows the chapter, page and percent, also when scrolling. On phones it shows above your finger while you drag.
+- Chapters missing from a book's contents list are named by their own title line.
+- Dragging the slider works on phones, from anywhere in its row.
+- The slider's tooltip no longer covers the text under it.
+- Dark and sepia: text the book prints in black or another dark colour is readable in the book's own look.
+- The page colour reaches the bottom edge on phones.
+
 ## 0.1.9 (2026-12-25)
 
 - On phones, a thin line at the bottom shows your progress while the bars are hidden.

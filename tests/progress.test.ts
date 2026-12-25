@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookId, locatePercent, makeProgress, newest, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, serializeProgress } from "../src/progress.ts";
+import { bookId, locatePercent, makeProgress, newest, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, screenOf, serializeProgress } from "../src/progress.ts";
 import { findMatches, snippet } from "../src/search.ts";
 import { findImports, modernizeCss, rewriteUrls } from "../src/css.ts";
 import { buildCss, pageGeometry } from "../src/style.ts";
@@ -78,6 +78,14 @@ test("pages: top of a page and its inverse agree for every page", () => {
   }
   assert.deepEqual(pageView(1, 4), { top: 0.25, view: 0.25 });
   assert.equal(pageForTop(1, 5), 4);
+});
+
+test("scrolling: screenfuls are counted like pages", () => {
+  assert.deepEqual(screenOf(0, 1), { page: 1, count: 1 });
+  assert.deepEqual(screenOf(0, 0.25), { page: 1, count: 4 });
+  assert.deepEqual(screenOf(0.5, 0.25), { page: 3, count: 4 });
+  assert.deepEqual(screenOf(0.75, 0.25), { page: 4, count: 4 });
+  assert.deepEqual(screenOf(0.6, 0.4), { page: 3, count: 3 });   // the end is always the last one
 });
 
 test("slider: a percent finds a chapter, 100% is the very end", () => {

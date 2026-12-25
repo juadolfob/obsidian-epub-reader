@@ -1,5 +1,7 @@
 /* EPUB Reader */
 .view-content.er-root { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; outline: none; background: var(--er-bg, var(--background-primary)); padding: 0 0 var(--er-inset, 0px); overflow: hidden; }
+/* Obsidian paints this area with a stronger rule; the page colour should reach the bottom edge. */
+.workspace-split.mod-root .view-content.er-root { background: var(--er-bg, var(--background-primary)); }
 .er-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--background-primary); border-color: var(--background-modifier-border); z-index: 5; flex: none; }
 .er-top { border-bottom: 1px solid var(--background-modifier-border); }
 .er-bottom { flex-direction: column; align-items: stretch; gap: 0; border-top: 1px solid var(--background-modifier-border); padding: 6px 12px calc(2px + env(safe-area-inset-bottom, 0px)); }
@@ -10,6 +12,11 @@
 .er-bar .er-hidden { display: none; }
 .er-frame.er-frame-hidden { visibility: hidden; }
 .er-status { flex: 0 1 auto; min-width: 0; font-size: var(--font-ui-smaller); color: var(--text-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.er-status { display: flex; justify-content: center; }
+.er-status .er-place-title { overflow: hidden; text-overflow: ellipsis; }
+.er-status .er-place-info { flex: none; }
+.er-status .er-place-title:not(:empty) + .er-place-info::before { content: "\00a0\00b7\00a0"; }
+.er-drag-info { display: none; }
 .er-bottom .er-slider { display: block; width: 100%; max-width: none; flex: none; margin: 0; }
 
 .er-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -35,6 +42,13 @@
 .er-overlay-bars .er-stage { bottom: var(--er-bottom); }
 .er-overlay-bars.er-ui-hidden .er-bottom { transform: translateY(calc(100% + var(--er-bottom) + 8px)); }
 .is-phone.is-floating-nav .er-overlay-bars .er-bottom, .is-phone.auto-full-screen .er-overlay-bars .er-bottom { padding-bottom: 4px; }
+
+/* Phones: drag the slider from anywhere in its row; what it points at shows above the finger. */
+.er-overlay-bars .er-seek { padding: 8px 0; touch-action: none; }
+.er-overlay-bars .er-seek .er-slider { pointer-events: none; }
+.er-overlay-bars.er-dragging .er-drag-info { display: flex; flex-direction: column; align-items: center; gap: 2px; position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 8px 14px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); text-align: center; pointer-events: none; }
+.er-drag-info .er-place-title { font-weight: 600; }
+.er-drag-info .er-place-info { color: var(--text-muted); font-size: var(--font-ui-small); }
 
 /* While the bars are away (phones), a thin line at the bottom shows how far into the book you are. */
 .er-line { display: none; }

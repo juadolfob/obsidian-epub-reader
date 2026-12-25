@@ -11,10 +11,11 @@ import { buildChapterHtml, collectText, parseChapter, Resources } from "./chapte
 import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
 import { buildCss, pageGeometry } from "./style.ts";
+import { repairInk } from "./ink.ts";
 import type { PageGeometry } from "./style.ts";
 import { MAX_MARGIN, THEMES } from "./settings.ts";
 import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
-import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpineIndex, locateScreen } from "./progress.ts";
+import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpineIndex, locateScreen, screenOf } from "./progress.ts";
 import type { ProgressFile } from "./progress.ts";
 import { findMatches, snippet } from "./search.ts";
 import type { Match } from "./search.ts";
@@ -33,6 +34,25 @@ interface Target {
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
+/** A chapter's title as printed in it: its first heading, or a short first line that is bold, large or centred. */
+function headingOf(doc: Document): string {
+  const clean = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim();
+  const heading = Array.from(doc.body.querySelectorAll("h1,h2,h3")).map((h) => clean(h.textContent)).find(Boolean);
+  if (heading) return heading.slice(0, 120);
+  const win = doc.defaultView!;
+  const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  let node = walk.nextNode();
+  while (node && !clean(node.textContent)) node = walk.nextNode();
+  const line = node?.parentElement;
+  if (!line) return "";
+  let block: Element = line;
+  while (block !== doc.body && win.getComputedStyle(block).display === "inline" && block.parentElement) block = block.parentElement;
+  const text = clean(block.textContent);
+  if (block === doc.body || !text || text.length > 80) return "";
+  const cs = win.getComputedStyle(line), normal = parseFloat(win.getComputedStyle(doc.body).fontSize);
+  return Number(cs.fontWeight) >= 600 || parseFloat(cs.fontSize) >= normal * 1.15 || cs.textAlign === "center" ? text : "";
+}
+
 export class EpubView extends FileView {
   navigation = true;
   private plugin: EpubReaderPlugin;
@@ -48,6 +68,7 @@ export class EpubView extends FileView {
   private index = 0;
   private frame: HTMLIFrameElement | null = null;
   private doc: Document | null = null;
+  private ink: { doc: Document; key: string; css: string } | null = null;   // colour repairs made for a chapter
   private token = 0;
   private paged = false;
   private fixed = false;
@@ -69,6 +90,11 @@ export class EpubView extends FileView {
   private wheelAt = 0;
   private resizeTimer: number | null = null;
   private barsTimer: number | null = null;
+  private headings = new Map<number, string>();   // titles found inside chapters the contents list does not name
+  private dragging = false;                       // the slider is being moved
+  private byPointer = false;                      // ... with a mouse or finger, not with keys
+  private seeking = false;                        // a chapter is being fetched for the slider
+  private wanted: number | null = null;           // the newest place the slider asked for (0..1)
   private cols = 1;
   private pending: Target | null = null;
   private geo: PageGeometry = { hm: 0, gap: 0, col: 100, step: 100 };
@@ -83,6 +109,7 @@ export class EpubView extends FileView {
   private backBtn!: HTMLElement;
   private statusEl!: HTMLElement;
   private slider!: HTMLInputElement;
+  private dragInfo!: HTMLElement;
   private prevPg!: HTMLButtonElement;
   private nextPg!: HTMLButtonElement;
   private tocPanel!: HTMLElement;
@@ -129,20 +156,22 @@ export class EpubView extends FileView {
     this.wrap = this.stage.createDiv({ cls: "er-frame-wrap" });
 
     const bottom = root.createDiv({ cls: "er-bar er-bottom" });
-    this.slider = bottom.createEl("input", { cls: "er-slider", type: "range" });
+    // Without this mark, Obsidian on phones takes a sideways drag as "open the sidebar".
+    bottom.setAttr("data-ignore-swipe", "true");
+    this.dragInfo = bottom.createDiv({ cls: "er-drag-info" });
+    const seek = bottom.createDiv({ cls: "er-seek" });
+    this.slider = seek.createEl("input", { cls: "er-slider", type: "range" });
     this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "0";
-    this.slider.setAttr("aria-label", "Position in the book");
-    this.slider.oninput = () => { this.statusEl.setText(`${Math.round(Number(this.slider.value) / 10)}%`); };
-    this.slider.onchange = () => {
-      if (!this.book) return;
-      const share = this.book ? (this.weights[this.index] ?? 0) * this.getView().view / Math.max(1, this.weights.reduce((a, b) => a + b, 0)) : 0;
-      const loc = locateScreen(this.weights, Number(this.slider.value) / 1000, share);
-      this.pushHistory();
-      void this.openChapter(loc.index, loc.end ? { end: true } : { fraction: loc.fraction, top: true });
-    };
+    this.slider.oninput = () => this.onDrag();
+    this.slider.onchange = () => this.endDrag();
+    this.registerDomEvent(seek, "pointerdown", () => { this.byPointer = true; });
+    if (Platform.isMobile) this.dragByTouch(seek);
     const row = bottom.createDiv({ cls: "er-bottom-row" });
     this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
     this.statusEl = row.createDiv({ cls: "er-status" });
+    // Named by the text next to it: an aria-label would make Obsidian pop up a tooltip over that very text.
+    this.statusEl.id = `er-status-${Math.random().toString(36).slice(2)}`;
+    this.slider.setAttr("aria-labelledby", this.statusEl.id);
     this.nextPg = this.button(row, "chevron-right", "Next page", () => this.turnSide(1));
 
     this.tocPanel = this.stage.createDiv({ cls: "er-panel er-panel-left" });
@@ -243,10 +272,12 @@ export class EpubView extends FileView {
   private resetBook() {
     this.keepBars();
     this.root?.removeClass("er-ui-hidden");
+    this.root?.removeClass("er-dragging");
+    this.dragging = false; this.wanted = null; this.headings.clear();
     this.token++;
     this.searchToken++;
     this.frame?.remove();
-    this.frame = null; this.doc = null;
+    this.frame = null; this.doc = null; this.ink = null;
     this.res?.dispose();
     if (this.coverUrl) URL.revokeObjectURL(this.coverUrl);
     this.coverUrl = null;
@@ -266,6 +297,15 @@ export class EpubView extends FileView {
   private hideMessage() { this.stage.querySelector(".er-message")?.remove(); }
 
   // ------------------------------------------------------------------ colors
+
+  /** Colour repairs for this chapter, worked out once per chapter and theme (not on every resize). */
+  private inkCss(doc: Document, key: string): string {
+    if (this.ink?.doc !== doc || this.ink.key !== key) {
+      const letters = Array.from(doc.querySelectorAll("style[data-book]")).some((s) => (s.textContent ?? "").includes("first-letter"));
+      this.ink = { doc, key, css: repairInk(doc, letters) };
+    }
+    return this.ink.css;
+  }
 
   private colors(): Colors & { dark: boolean } {
     const t: ThemeName = this.s.theme;
@@ -314,6 +354,7 @@ export class EpubView extends FileView {
     this.settling = true;
     // What the book itself says about direction and writing mode, read before the reading look switches its CSS off.
     const cs = doc.defaultView!.getComputedStyle(doc.body);
+    if (!this.headings.has(index)) this.headings.set(index, headingOf(doc));
     this.bookWriting = cs.writingMode || "horizontal-tb";
     this.bookDir = cs.direction || "ltr";
     this.vertical = this.bookWriting.startsWith("vertical");
@@ -323,8 +364,9 @@ export class EpubView extends FileView {
 
     this.layout(target);
     frame.removeClass("er-frame-hidden");
-    old?.remove();
-    if (keep) this.focusReader();
+    // Also clears a frame left behind by an earlier chapter that was overtaken while it loaded.
+    this.wrap.querySelectorAll("iframe").forEach((f) => { if (f !== frame) f.remove(); });
+    if (keep && !this.dragging) this.focusReader();
     if (target.search) this.highlightSearch(target.search.ordinal);
     else if (this.query) this.highlightSearch(-1);
     this.updateUi();
@@ -375,6 +417,8 @@ export class EpubView extends FileView {
       doc.querySelectorAll("style[data-book]").forEach((s) => {
         if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");
       });
+      // The book's own colours were chosen for white paper: keep them readable on a dark or sepia page.
+      if (style && !reading && (c.dark || this.s.theme === "sepia")) style.textContent += "\n" + this.inkCss(doc, `${c.bg}|${c.fg}|${c.link}`);
       this.wrap.style.background = c.bg;
       this.root.style.setProperty("--er-bg", c.bg);
       this.root.style.setProperty("--er-fg", c.fg);
@@ -570,17 +614,102 @@ export class EpubView extends FileView {
 
   // ------------------------------------------------------------------ status bar and saving
 
+  /** The line under the slider, and the same in a bubble above it while a finger covers that line. */
+  private showPlace(index: number, info: string) {
+    const title = this.book ? chapterTitle(this.book, index) || (this.headings.get(index) ?? "") : "";
+    for (const el of [this.statusEl, this.dragInfo]) {
+      el.empty();
+      el.createSpan({ cls: "er-place-title", text: title });
+      el.createSpan({ cls: "er-place-info", text: info });
+    }
+  }
+
+  // ------------------------------------------------------------------ dragging the slider
+
+  /** Phones: move the slider from anywhere in its row, so a finger does not have to hit the thin track. */
+  private dragByTouch(area: HTMLElement) {
+    let finger: number | null = null;
+    const follow = (e: PointerEvent) => {
+      const r = this.slider.getBoundingClientRect();
+      const at = Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width)));
+      this.slider.value = String(Math.round(at * 1000));
+      this.onDrag();
+    };
+    this.registerDomEvent(area, "pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      finger = e.pointerId;
+      try { area.setPointerCapture(finger); } catch { /* the finger is already gone */ }
+      follow(e);
+    });
+    this.registerDomEvent(area, "pointermove", (e) => { if (e.pointerId === finger) follow(e); });
+    const lift = (e: PointerEvent) => { if (e.pointerId === finger) { finger = null; this.endDrag(); } };
+    this.registerDomEvent(area, "pointerup", lift);
+    this.registerDomEvent(area, "pointercancel", lift);
+  }
+
+  /** Which chapter, and where in it, the slider points at. */
+  private locate(percent: number) {
+    const total = Math.max(1, this.weights.reduce((a, b) => a + b, 0));
+    return locateScreen(this.weights, percent, ((this.weights[this.index] ?? 0) * this.getView().view) / total);
+  }
+
+  private onDrag() {
+    if (!this.book) return;
+    if (!this.dragging) {
+      this.dragging = true;
+      this.keepBars();
+      this.root.addClass("er-dragging");
+      if (!this.seeking) this.pushHistory();
+    }
+    this.wanted = Number(this.slider.value) / 1000;
+    const index = this.locate(this.wanted).index;
+    if (index !== this.index) this.showPlace(index, `${Math.round(this.wanted * 100)}%`);   // the page number follows once it is drawn
+    void this.seek();
+  }
+
+  private endDrag() {
+    if (!this.book) return;
+    this.dragging = false;
+    this.root.removeClass("er-dragging");
+    this.wanted = Number(this.slider.value) / 1000;
+    void this.seek();
+  }
+
+  /** Show the place under the slider while it moves. One chapter at a time: places passed over meanwhile are skipped. */
+  private async seek() {
+    if (this.seeking) return;
+    this.seeking = true;
+    try {
+      while (this.wanted !== null && this.book) {
+        const to = this.locate(this.wanted);
+        this.wanted = null;
+        if (to.index === this.index && this.doc) {
+          this.setFraction(to.end ? 1 : to.fraction, !to.end);
+          this.updateUi();
+        } else {
+          await this.openChapter(to.index, { ...(to.end ? { end: true } : { fraction: to.fraction, top: true }), silent: true });
+        }
+      }
+    } finally {
+      this.seeking = false;
+    }
+    if (this.dragging || !this.book) return;
+    this.updateUi();
+    this.markMoved();
+    if (this.byPointer) { this.byPointer = false; this.focusReader(); }   // arrow keys turn pages again
+  }
+
   private updateUi() {
     const book = this.book;
     if (!book) return;
     const f = this.getFraction();
     const pct = this.percentNow();
-    const title = chapterTitle(book, this.index);
-    let text = title ? `${title} · ` : "";
-    if (this.paged || this.fixed) text += this.fixed ? `Page ${this.index + 1} of ${book.spine.length} · ` : `Page ${this.page + 1} of ${this.pageCount} · `;
-    text += `${Math.round(pct * 100)}%`;
-    this.statusEl.setText(text);
-    this.slider.value = String(Math.round(pct * 1000));
+    const view = this.getView(), screen = screenOf(view.top, view.view);
+    const page = this.fixed ? `Page ${this.index + 1} of ${book.spine.length}`
+      : this.paged ? `Page ${this.page + 1} of ${this.pageCount}` : `Page ${screen.page} of ${screen.count}`;
+    this.showPlace(this.index, `${page} · ${Math.round(pct * 100)}%`);
+    if (!this.dragging && !this.seeking) this.slider.value = String(Math.round(pct * 1000));   // never pull the slider from under a finger
     this.root.style.setProperty("--er-progress", `${(pct * 100).toFixed(1)}%`);
     const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
     const rtl = this.sign() < 0;
@@ -1093,7 +1222,7 @@ export class EpubView extends FileView {
     const head = row.createDiv({ cls: "er-row-head" });
     head.createDiv({ cls: "er-row-label", text: label });
     const val = head.createDiv({ cls: "er-row-value" });
-    const input = row.createEl("input", { type: "range" });
+    const input = row.createEl("input", { type: "range", attr: { "data-ignore-swipe": "true" } });
     input.min = String(min); input.max = String(max); input.step = String(step);
     input.oninput = () => { val.setText(fmt(Number(input.value))); };
     input.onchange = () => this.change({ [key]: Number(input.value) });
