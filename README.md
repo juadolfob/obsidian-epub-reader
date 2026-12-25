@@ -20,6 +20,8 @@ Click an `.epub` file in the file list. That is all.
   plugin deletes it, and Obsidian Sync does not carry it: in either case, set a vault folder in the settings (with
   Obsidian Sync, also turn on **Sync all other types**).
   See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
+- **Read faster:** with the [Read Faster](https://github.com/juadolfob/obsidian-read-faster) plugin installed, a gauge button in the top bar
+  starts a highlight that moves over the book at your speed and turns the pages. See [PACER.md](PACER.md).
 
 ## What it shows
 

@@ -1,7 +1,7 @@
 {
   "id": "epub-reader",
   "name": "EPUB File Reader",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "minAppVersion": "1.4.0",
   "description": "Read EPUB files on desktop and mobile, shown the way the book is made, with your reading place saved in your vault.",
   "author": "juadolfob",

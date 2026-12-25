@@ -2,6 +2,12 @@
 
 What changed in each release. Newest first.
 
+## 0.3.0 (2026-12-25)
+
+- Works with the Read Faster plugin, which moves a highlight over the book at your reading speed. Other pacing plugins can connect too: see `PACER.md`.
+- The three-dot menu starts with the book's own options: contents, search, reading settings, pages, two pages and theme.
+- On phones, panels reach down to the bottom bar.
+
 ## 0.2.3 (2026-12-25)
 
 - Opening search no longer shifts the page and the panels sideways.

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-epub-reader",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "description": "EPUB File Reader for Obsidian: shows each book the way it is made, on desktop and mobile.",
   "scripts": {

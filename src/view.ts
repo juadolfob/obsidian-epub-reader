@@ -2,7 +2,7 @@
 // pages, contents, search, footnotes, images, settings and the saved place.
 
 import { FileView, Notice, Platform, setIcon } from "obsidian";
-import type { TFile, WorkspaceLeaf, Menu } from "obsidian";
+import type { Menu, MenuItem, TFile, WorkspaceLeaf } from "obsidian";
 import type EpubReaderPlugin from "../main.ts";
 import { ZipReader } from "./zip.ts";
 import { chapterTitle, DrmError, loadEpub } from "./epub.ts";
@@ -12,6 +12,7 @@ import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
 import { buildCss, countPages, pageGeometry } from "./style.ts";
 import { repairInk } from "./ink.ts";
+import type { PacerEvent, PacerPort } from "./pacer.ts";
 import type { PageGeometry } from "./style.ts";
 import { cleanSettings, MAX_MARGIN, THEMES } from "./settings.ts";
 import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
@@ -42,6 +43,8 @@ interface Target {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+const THEME_NAMES: [ThemeName, string][] = [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]];
 
 /** Tell the style sheet how full a slider is (0..1). */
 function fillSlider(input: HTMLInputElement) {
@@ -124,6 +127,7 @@ export class EpubView extends FileView {
   private stage!: HTMLElement;
   private bookTitleEl!: HTMLElement;  // not "titleEl": that is Obsidian's own header title
   private backBtn!: HTMLElement;
+  private searchBtn!: HTMLElement;
   private statusEl!: HTMLElement;
   private slider!: HTMLInputElement;
   private dragInfo!: HTMLElement;
@@ -140,6 +144,13 @@ export class EpubView extends FileView {
   private coverUrl: string | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private setters = new Map<string, (v: number) => void>();
+  private topBar!: HTMLElement;
+  private pacerDock!: HTMLElement;
+  private pacerEars = new Set<(what: PacerEvent) => void>();
+  private pacerTurning = false;        // the pacer itself is turning the page
+
+  /** For a pacing plugin (Read Faster): everything it may ask of the open book. */
+  readonly pacerPort: PacerPort = this.makePacerPort();
 
   constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
     super(leaf);
@@ -151,9 +162,64 @@ export class EpubView extends FileView {
   getIcon() { return "book-open"; }
   canAcceptExtension(ext: string) { return ext.toLowerCase() === "epub"; }
 
+  private makePacerPort(): PacerPort {
+    const doc = () => (this.book && !this.vertical ? this.doc : null);
+    const paged = () => this.paged, page = () => this.page, dock = () => this.pacerDock;
+    const busy = () => !!this.popup || !!this.lightbox || !!this.root.querySelector(".er-panel.is-open");
+    return {
+      version: 1,
+      get doc() { return doc(); },
+      get paged() { return paged(); },
+      get page() { return page(); },
+      get busy() { return busy(); },
+      get dock() { return dock(); },
+      pageOf: (rect) => this.pageOf(rect),
+      goPage: (to) => { this.pacerTurning = true; this.goPage(to); this.pacerTurning = false; },
+      nextChapter: async () => {
+        const next = this.index + 1;
+        if (!this.book || next >= this.book.spine.length) return false;
+        await this.openChapter(next, { fraction: 0 });
+        return this.index === next;
+      },
+      onChange: (fn) => { this.pacerEars.add(fn); return () => { this.pacerEars.delete(fn); }; },
+      addButton: (icon, label, run) => {
+        const b = this.button(this.topBar, icon, label, run);
+        this.searchBtn.before(b);
+        return () => b.remove();
+      },
+      setPacing: (on) => { if (on) this.hideBars(); },
+    };
+  }
+
+  private tellPacer(what: PacerEvent) { for (const fn of Array.from(this.pacerEars)) fn(what); }
+
+  /** The book's own part of the three-dot menu. */
+  private addBookItems(menu: Menu) {
+    const add = (title: string, icon: string, run: () => void) => {
+      let made!: MenuItem;
+      menu.addItem((item) => { made = item.setSection("pane").setTitle(title).setIcon(icon).onClick(run); });
+      return made;
+    };
+    add("Contents", "list", () => this.openContents());
+    add("Search in book", "search", () => this.openSearch());
+    add("Reading settings", "a-large-small", () => this.openSettings());
+    const paged = this.s.mode === "page";
+    add("Turn pages", "book-open", () => this.change({ mode: paged ? "scroll" : "page" })).setChecked(paged);
+    const two = this.s.columns === 2;
+    add("Two pages side by side", "columns-2", () => this.change({ columns: two ? 1 : 2 })).setChecked(two).setDisabled(!paged);
+    // Submenus are not part of Obsidian's documented API: where they are missing, the theme stays in Reading settings.
+    menu.addItem((item) => {
+      item.setSection("pane").setTitle("Theme").setIcon("palette");
+      const sub = (item as MenuItem & { setSubmenu?: () => Menu }).setSubmenu?.();
+      if (!sub) { item.onClick(() => this.openSettings()); return; }
+      for (const [theme, title] of THEME_NAMES) sub.addItem((i) => { i.setTitle(title).setChecked(this.s.theme === theme).onClick(() => this.change({ theme })); });
+    });
+  }
+
   /** The three-dot menu: a plugin's view has to ask for the file actions (rename, move, delete ...), or it stays empty. */
   onPaneMenu(menu: Menu, source: string) {
     super.onPaneMenu(menu, source);
+    if (this.book && source === "more-options") this.addBookItems(menu);
     if (this.file) this.app.workspace.trigger("file-menu", menu, this.file, source, this.leaf);
   }
   private get s(): ReaderSettings { return this.plugin.settings; }
@@ -167,16 +233,22 @@ export class EpubView extends FileView {
     root.tabIndex = -1;
     if (Platform.isMobile) root.addClass("er-overlay-bars");
 
-    const top = root.createDiv({ cls: "er-bar er-top" });
+    const top = this.topBar = root.createDiv({ cls: "er-bar er-top" });
     this.button(top, "list", "Contents", () => this.togglePanel("toc"));
     this.backBtn = this.button(top, "arrow-left", "Back to where you were", () => this.goBack());
     this.backBtn.addClass("er-hidden");
     this.bookTitleEl = top.createDiv({ cls: "er-title" });
-    this.button(top, "search", "Search in book", () => this.togglePanel("search"));
+    this.searchBtn = this.button(top, "search", "Search in book", () => this.togglePanel("search"));
     this.button(top, "a-large-small", "Reading settings", () => this.togglePanel("settings"));
 
     this.stage = root.createDiv({ cls: "er-stage" });
     this.wrap = this.stage.createDiv({ cls: "er-frame-wrap" });
+
+    this.pacerDock = root.createDiv({ cls: "er-pacer-dock" });
+    this.pacerDock.setAttr("data-ignore-swipe", "true");
+    const dockSize = new ResizeObserver(() => root.style.setProperty("--er-dock", `${this.pacerDock.offsetHeight}px`));
+    dockSize.observe(this.pacerDock);
+    this.register(() => dockSize.disconnect());
 
     const bottom = root.createDiv({ cls: "er-bar er-bottom" });
     // Without this mark, Obsidian on phones takes a sideways drag as "open the sidebar".
@@ -405,6 +477,7 @@ export class EpubView extends FileView {
     this.updateUi();
     if (!target.silent) this.markMoved();
     window.setTimeout(() => { this.settling = false; }, 120);
+    this.tellPacer("chapter");
   }
 
   private async settle(doc: Document) {
@@ -514,6 +587,7 @@ export class EpubView extends FileView {
     if (this.query) this.highlightSearch(-1);
     this.updateUi();
     window.setTimeout(() => { this.settling = false; }, 120);
+    this.tellPacer("layout");
   }
 
   /** Called when a reading setting changes (from the settings panel or another open book). */
@@ -521,7 +595,7 @@ export class EpubView extends FileView {
   private spot(): number { return this.paged ? this.page : this.doc?.documentElement.scrollTop ?? 0; }
 
   /** The page (0-based) a place in the text is on. */
-  private pageOf(r: DOMRect): number {
+  private pageOf(r: DOMRectReadOnly): number {
     const w = this.frame!.clientWidth, left = this.doc!.documentElement.scrollLeft, { hm, gap, step } = this.geo;
     const x = this.sign() > 0 ? r.left + left : w - (r.right + left);
     return Math.floor((x - hm + gap / 2) / step);
@@ -640,7 +714,9 @@ export class EpubView extends FileView {
     this.page = Math.min(this.pageCount - 1, Math.max(0, p));
     doc.documentElement.scrollLeft = this.sign() * this.page * this.geo.step;
     this.updateUi();
-    if (!silent) this.markMoved();
+    if (silent) return;
+    this.markMoved();
+    if (!this.pacerTurning) this.tellPacer("moved");
   }
 
   private scrollToTarget(t: Element | Range, center = false) {
@@ -786,6 +862,7 @@ export class EpubView extends FileView {
     if (this.dragging || !this.book) return;
     this.updateUi();
     this.markMoved();
+    this.tellPacer("moved");
     if (this.byPointer) { this.byPointer = false; this.focusReader(); }   // arrow keys turn pages again
   }
 
@@ -974,7 +1051,7 @@ export class EpubView extends FileView {
     this.pushHistory();
     if (i === this.index) {
       const t = r.fragment ? this.doc!.getElementById(r.fragment) : null;
-      if (t) { this.scrollToTarget(t); this.updateUi(); this.markMoved(); } else this.setFraction(0);
+      if (t) { this.scrollToTarget(t); this.updateUi(); this.markMoved(); this.tellPacer("moved"); } else this.setFraction(0);
     } else void this.openChapter(i, r.fragment ? { fragment: r.fragment } : { fraction: 0 });
   }
 
@@ -1225,7 +1302,7 @@ export class EpubView extends FileView {
     row.onclick = () => {
       if (Platform.isMobile) this.closePanels();
       this.pushHistory();
-      if (spine === this.index) { this.highlightSearch(ordinal); this.updateUi(); this.markMoved(); }
+      if (spine === this.index) { this.highlightSearch(ordinal); this.updateUi(); this.markMoved(); this.tellPacer("moved"); }
       else void this.openChapter(spine, { search: { query, ordinal }, fraction: 0 });
     };
   }
@@ -1280,7 +1357,7 @@ export class EpubView extends FileView {
     this.setters.clear();
     p.createDiv({ cls: "er-panel-title", text: "Reading" });
 
-    this.segmented(p, "Theme", "theme", [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]]);
+    this.segmented(p, "Theme", "theme", THEME_NAMES);
     this.segmented(p, "Layout", "mode", [["scroll", "Scroll"], ["page", "Pages"]]);
     this.segmented(p, "Pages per view", "columns", [["1", "One"], ["2", "Two"]]);
     this.segmented(p, "Look", "look", [["reading", "Reading"], ["book", "Book's own"]]);
