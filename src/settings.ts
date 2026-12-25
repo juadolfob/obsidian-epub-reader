@@ -14,7 +14,7 @@ export interface ReaderSettings {
   fontFamily: FontChoice;
   lineHeight: number;    // 1.0..2.4
   margin: number;        // percent of the width, each side: 0..40
-  progressFolder: string; // where the per-book progress files go
+  progressFolder: string; // a vault folder for the per-book progress files; empty = inside the plugin's folder
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -26,10 +26,11 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   fontFamily: "serif",
   lineHeight: 1.6,
   margin: 5,
-  progressFolder: "EPUB File Reader/progress",
+  progressFolder: "",
 };
 
-export const OLD_PROGRESS_FOLDER = "Read Faster/progress"; // the default up to 0.1.4
+// The default folders of earlier versions (0.1.5, then up to 0.1.4). Places saved there are still read.
+export const OLD_PROGRESS_FOLDERS = ["EPUB File Reader/progress", "Read Faster/progress"];
 
 export const MAX_MARGIN = 40; // percent of the width on each side
 
@@ -54,10 +55,10 @@ export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_S
   };
 }
 
-/** Settings as read at start-up: whoever still has the old default folder gets the new one. */
+/** Settings as read at start-up: whoever still has an old default folder gets the current default. */
 export function loadSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_SETTINGS): ReaderSettings {
   const s = cleanSettings(raw, defaults);
-  if (s.progressFolder === OLD_PROGRESS_FOLDER) s.progressFolder = defaults.progressFolder;
+  if (OLD_PROGRESS_FOLDERS.includes(s.progressFolder)) s.progressFolder = defaults.progressFolder;
   return s;
 }
 

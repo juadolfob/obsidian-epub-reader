@@ -45,6 +45,15 @@ export default class EpubReaderPlugin extends Plugin {
     this.addSettingTab(new EpubReaderSettingTab(this));
   }
 
+  /** Where places are saved unless a vault folder is chosen: next to the plugin, out of sight. */
+  defaultProgressFolder(): string {
+    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/progress`;
+  }
+
+  progressFolder(): string {
+    return this.settings.progressFolder || this.defaultProgressFolder();
+  }
+
   async updateSettings(patch: Partial<ReaderSettings>) {
     this.settings = cleanSettings({ ...this.settings, ...patch });
     await this.saveData(this.settings);
@@ -53,7 +62,7 @@ export default class EpubReaderPlugin extends Plugin {
   }
 }
 
-const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. It is inside your vault, so it syncs with it. See PROGRESS-FORMAT.md in the plugin's source for the format.";
+const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. Leave empty to keep it in the plugin's own folder, which is deleted if you uninstall the plugin. To keep your places, or to sync them with Obsidian Sync, enter a folder in your vault.";
 const RESET_DESC = "Back to the default theme, text size, font, spacing and margins.";
 
 class EpubReaderSettingTab extends PluginSettingTab {
@@ -70,7 +79,7 @@ class EpubReaderSettingTab extends PluginSettingTab {
   // Obsidian 1.13 and later: declarative settings, so they show up in the settings search.
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
-      { name: "Reading place folder", desc: FOLDER_DESC, control: { type: "text", key: "progressFolder", placeholder: DEFAULT_SETTINGS.progressFolder } },
+      { name: "Reading place folder", desc: FOLDER_DESC, control: { type: "text", key: "progressFolder", placeholder: this.plugin.defaultProgressFolder() } },
       {
         name: "Reset reading settings",
         desc: RESET_DESC,
@@ -91,7 +100,7 @@ class EpubReaderSettingTab extends PluginSettingTab {
       .setName("Reading place folder")
       .setDesc(FOLDER_DESC)
       .addText((t) =>
-        t.setPlaceholder(DEFAULT_SETTINGS.progressFolder).setValue(this.plugin.settings.progressFolder).onChange((v) => this.plugin.updateSettings({ progressFolder: v })),
+        t.setPlaceholder(this.plugin.defaultProgressFolder()).setValue(this.plugin.settings.progressFolder).onChange((v) => this.plugin.updateSettings({ progressFolder: v })),
       );
     new Setting(containerEl)
       .setName("Reset reading settings")

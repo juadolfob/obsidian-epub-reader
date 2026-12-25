@@ -2,6 +2,11 @@
 
 What changed in each release. Newest first.
 
+## 0.1.6 (2026-12-25)
+
+- Reading places are now saved in the plugin's own folder, `.obsidian/plugins/epub-reader/progress/`, instead of a folder at the top of the vault. Places saved by earlier versions are still found.
+- Uninstalling the plugin deletes them, and Obsidian Sync does not carry them. A vault folder can be chosen in the settings.
+
 ## 0.1.5 (2026-12-25)
 
 - Reading places are now saved in `EPUB File Reader/progress/`. Places saved in `Read Faster/progress/` are still found.

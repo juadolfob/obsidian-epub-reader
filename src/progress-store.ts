@@ -2,7 +2,7 @@
 import type { DataAdapter } from "obsidian";
 import { newest, parseProgress, progressFileName, serializeProgress } from "./progress.ts";
 import type { ProgressFile } from "./progress.ts";
-import { OLD_PROGRESS_FOLDER } from "./settings.ts";
+import { OLD_PROGRESS_FOLDERS } from "./settings.ts";
 
 export class ProgressStore {
   private adapter: DataAdapter;
@@ -22,11 +22,12 @@ export class ProgressStore {
     }
   }
 
-  /** The newest saved place, also looking in the folder used before 0.1.5 (a device may still write there). */
+  /** The newest saved place, also looking in the folders used by earlier versions (a device may still write there). */
   async load(id: string, title: string): Promise<ProgressFile | null> {
     const name = progressFileName(title, id);
-    const here = await this.read(`${this.folder()}/${name}`);
-    return newest(here, await this.read(`${OLD_PROGRESS_FOLDER}/${name}`));
+    let found = await this.read(`${this.folder()}/${name}`);
+    for (const old of OLD_PROGRESS_FOLDERS) found = newest(found, await this.read(`${old}/${name}`));
+    return found;
   }
 
   async save(p: ProgressFile): Promise<void> {

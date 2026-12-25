@@ -99,7 +99,7 @@ export class EpubView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.settings.progressFolder);
+    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.progressFolder());
   }
 
   getViewType() { return VIEW_TYPE; }

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ProgressStore } from "../src/progress-store.ts";
 import { makeProgress, progressFileName, serializeProgress } from "../src/progress.ts";
-import { DEFAULT_SETTINGS, loadSettings, OLD_PROGRESS_FOLDER } from "../src/settings.ts";
+import { DEFAULT_SETTINGS, loadSettings, OLD_PROGRESS_FOLDERS } from "../src/settings.ts";
 
 const book = { id: "abc", title: "T", author: "A", path: "T.epub" };
 const name = progressFileName(book.title, book.id);
@@ -17,22 +17,25 @@ function memory(files: Record<string, string>) {
   } as unknown as ConstructorParameters<typeof ProgressStore>[0];
 }
 
-test("settings: the old default folder moves to the new one, a chosen folder stays", () => {
-  assert.equal(DEFAULT_SETTINGS.progressFolder, "EPUB File Reader/progress");
-  assert.equal(loadSettings({ progressFolder: OLD_PROGRESS_FOLDER }).progressFolder, DEFAULT_SETTINGS.progressFolder);
+const HERE = "config/plugins/epub-reader/progress";
+
+test("settings: old default folders move to the current default, a chosen folder stays", () => {
+  assert.equal(DEFAULT_SETTINGS.progressFolder, "");
+  for (const old of OLD_PROGRESS_FOLDERS) assert.equal(loadSettings({ progressFolder: old }).progressFolder, "");
   assert.equal(loadSettings({ progressFolder: "Books/places" }).progressFolder, "Books/places");
-  assert.equal(loadSettings(null).progressFolder, DEFAULT_SETTINGS.progressFolder);
+  assert.equal(loadSettings(null).progressFolder, "");
 });
 
-test("store: a place saved in the old folder is found, the newest wins, saving uses the new folder", async () => {
-  const files: Record<string, string> = { [`${OLD_PROGRESS_FOLDER}/${name}`]: serializeProgress(place(3, 2000)) };
-  const store = new ProgressStore(memory(files), () => DEFAULT_SETTINGS.progressFolder);
+test("store: places saved by earlier versions are found, the newest wins, saving uses the current folder", async () => {
+  const [v5, v4] = OLD_PROGRESS_FOLDERS;
+  const files: Record<string, string> = { [`${v4}/${name}`]: serializeProgress(place(2, 1000)), [`${v5}/${name}`]: serializeProgress(place(3, 2000)) };
+  const store = new ProgressStore(memory(files), () => HERE);
   assert.equal((await store.load(book.id, book.title))?.position.spine, 3);
 
   await store.save(place(5, 3000));
-  assert.ok(`${DEFAULT_SETTINGS.progressFolder}/${name}` in files);
+  assert.ok(`${HERE}/${name}` in files);
   assert.equal((await store.load(book.id, book.title))?.position.spine, 5);
 
-  files[`${OLD_PROGRESS_FOLDER}/${name}`] = serializeProgress(place(7, 4000)); // an older install wrote later
+  files[`${v4}/${name}`] = serializeProgress(place(7, 4000)); // an older install wrote later
   assert.equal((await store.load(book.id, book.title))?.position.spine, 7);
 });
