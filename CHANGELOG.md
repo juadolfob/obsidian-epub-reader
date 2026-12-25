@@ -2,6 +2,11 @@
 
 What changed in each release. Newest first.
 
+## 0.1.7 (2026-12-25)
+
+- On phones, Obsidian's floating toolbar no longer covers the page or the progress slider.
+- The header shows the book's name instead of "No file".
+
 ## 0.1.6 (2026-12-25)
 
 - Reading places are now saved in the plugin's own folder, `.obsidian/plugins/epub-reader/progress/`, instead of a folder at the top of the vault. Places saved by earlier versions are still found.

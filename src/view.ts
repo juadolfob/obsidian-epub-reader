@@ -78,7 +78,7 @@ export class EpubView extends FileView {
   private root!: HTMLElement;
   private wrap!: HTMLElement;
   private stage!: HTMLElement;
-  private titleEl!: HTMLElement;
+  private bookTitleEl!: HTMLElement;  // not "titleEl": that is Obsidian's own header title
   private backBtn!: HTMLElement;
   private statusEl!: HTMLElement;
   private slider!: HTMLInputElement;
@@ -120,7 +120,7 @@ export class EpubView extends FileView {
     this.button(top, "list", "Contents", () => this.togglePanel("toc"));
     this.backBtn = this.button(top, "arrow-left", "Back to where you were", () => this.goBack());
     this.backBtn.addClass("er-hidden");
-    this.titleEl = top.createDiv({ cls: "er-title" });
+    this.bookTitleEl = top.createDiv({ cls: "er-title" });
     this.button(top, "search", "Search in book", () => this.togglePanel("search"));
     this.button(top, "a-large-small", "Reading settings", () => this.togglePanel("settings"));
 
@@ -199,7 +199,7 @@ export class EpubView extends FileView {
     this.stage.removeClass("er-loading");
     this.bookKey = { id: bookId(book.meta.identifier, book.meta.title || file.basename), title: book.meta.title || file.basename, author: book.meta.creators.join(", ") };
     this.weights = book.spine.map((s) => (book.fixedLayout || s.fixedLayout ? 1 : s.size));
-    this.titleEl.setText(this.bookKey.title);
+    this.bookTitleEl.setText(this.bookKey.title);
     this.buildToc();
     this.buildSettingsPanel();
     this.progress = await this.store.load(this.bookKey.id, this.bookKey.title);

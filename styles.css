@@ -28,12 +28,20 @@
 .er-overlay-bars .er-btn { min-width: 44px; min-height: 44px; }
 .er-overlay-bars .er-slider { height: 28px; }
 
+/* Phones: Obsidian's floating toolbar covers the bottom of the pane, so the page and our bar stay above it. */
+.view-content.er-root { --er-bottom: 0px; }
+.is-phone.is-floating-nav .view-content.er-root, .is-phone.auto-full-screen .view-content.er-root { --er-bottom: var(--view-bottom-spacing, 0px); }
+.er-overlay-bars .er-bottom { bottom: var(--er-bottom); }
+.er-overlay-bars .er-stage { bottom: var(--er-bottom); }
+.er-overlay-bars.er-ui-hidden .er-bottom { transform: translateY(calc(100% + var(--er-bottom) + 8px)); }
+.is-phone.is-floating-nav .er-overlay-bars .er-bottom, .is-phone.auto-full-screen .er-overlay-bars .er-bottom { padding-bottom: 4px; }
+
 /* Panels */
 .er-panel { position: absolute; top: 0; bottom: 0; width: min(360px, 88%); background: var(--background-primary); border: 0 solid var(--background-modifier-border); z-index: 6; overflow-y: auto; transform: translateX(-105%); transition: transform .18s; box-shadow: var(--shadow-l); visibility: hidden; }
 .er-panel-left { left: 0; border-right-width: 1px; }
 .er-panel-right { right: 0; border-left-width: 1px; transform: translateX(105%); }
 .er-panel.is-open { transform: none; visibility: visible; }
-.er-overlay-bars .er-panel { top: 52px; bottom: 60px; }
+.er-overlay-bars .er-panel { top: 52px; bottom: calc(60px + var(--er-bottom)); }
 .er-panel-head { display: flex; gap: 12px; padding: 14px 14px 10px; border-bottom: 1px solid var(--background-modifier-border); align-items: center; }
 .er-cover { width: 56px; height: auto; max-height: 84px; object-fit: cover; border-radius: 3px; box-shadow: var(--shadow-s); }
 .er-book-title { font-weight: 700; }
@@ -73,7 +81,7 @@
 .er-popup-body { overflow-y: auto; padding: 10px 14px; font-size: var(--font-text-size, 16px); line-height: 1.5; }
 .er-popup-body p { margin: 0 0 .5em; }
 .er-popup-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--background-modifier-border); }
-.er-overlay-bars .er-popup { left: 8px; right: 8px; bottom: 64px; width: auto; max-height: 50%; }
+.er-overlay-bars .er-popup { left: 8px; right: 8px; bottom: calc(64px + var(--er-bottom)); width: auto; max-height: 50%; }
 .er-overlay-bars .er-popup-foot button { min-height: 40px; }
 
 /* Picture viewer */
