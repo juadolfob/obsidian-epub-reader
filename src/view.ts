@@ -10,10 +10,10 @@ import type { EpubBook } from "./epub.ts";
 import { buildChapterHtml, collectText, parseChapter, Resources } from "./chapter.ts";
 import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
-import { buildCss, pageGeometry } from "./style.ts";
+import { buildCss, countPages, pageGeometry } from "./style.ts";
 import { repairInk } from "./ink.ts";
 import type { PageGeometry } from "./style.ts";
-import { MAX_MARGIN, THEMES } from "./settings.ts";
+import { cleanSettings, MAX_MARGIN, THEMES } from "./settings.ts";
 import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
 import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpineIndex, locateScreen, screenOf } from "./progress.ts";
 import type { ProgressFile } from "./progress.ts";
@@ -22,6 +22,15 @@ import type { Match } from "./search.ts";
 import { ProgressStore } from "./progress-store.ts";
 
 export const VIEW_TYPE = "epub-reader-view";
+
+/** The words at the top of the screen, kept in view while the layout changes around them. */
+interface Hold {
+  doc: Document;
+  word: Range;
+  top: number;          // where they were on the screen (scroll mode)
+  atStart: boolean;     // the chapter's very beginning was showing
+  spot: number;         // the page or scroll position they were left at; if that changed, the reader has moved on
+}
 
 interface Target {
   fraction?: number;
@@ -33,6 +42,12 @@ interface Target {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+/** Tell the style sheet how full a slider is (0..1). */
+function fillSlider(input: HTMLInputElement) {
+  const min = Number(input.min), max = Number(input.max);
+  input.style.setProperty("--er-fill", String(max > min ? (Number(input.value) - min) / (max - min) : 0));
+}
 
 /** A chapter's title as printed in it: its first heading, or a short first line that is bold, large or centred. */
 function headingOf(doc: Document): string {
@@ -90,6 +105,8 @@ export class EpubView extends FileView {
   private wheelAt = 0;
   private resizeTimer: number | null = null;
   private barsTimer: number | null = null;
+  private hold: Hold | null = null;
+  private previewing = false;                     // a settings slider is moving and the page will be redrawn
   private headings = new Map<number, string>();   // titles found inside chapters the contents list does not name
   private dragging = false;                       // the slider is being moved
   private byPointer = false;                      // ... with a mouse or finger, not with keys
@@ -277,7 +294,7 @@ export class EpubView extends FileView {
     this.token++;
     this.searchToken++;
     this.frame?.remove();
-    this.frame = null; this.doc = null; this.ink = null;
+    this.frame = null; this.doc = null; this.ink = null; this.hold = null;
     this.res?.dispose();
     if (this.coverUrl) URL.revokeObjectURL(this.coverUrl);
     this.coverUrl = null;
@@ -298,6 +315,17 @@ export class EpubView extends FileView {
 
   // ------------------------------------------------------------------ colors
 
+  /** Give the space around the page, the bars and the panels the colours of the chosen theme (see .er-themed). */
+  private paint() {
+    const c = this.colors();
+    this.wrap.style.background = c.bg;
+    this.root.style.setProperty("--er-bg", c.bg);
+    this.root.style.setProperty("--er-fg", c.fg);
+    this.root.style.setProperty("color-scheme", c.dark ? "dark" : "light");
+    this.root.toggleClass("er-themed", this.s.theme !== "auto");
+    this.root.toggleClass("er-sepia", this.s.theme === "sepia");
+  }
+
   /** Colour repairs for this chapter, worked out once per chapter and theme (not on every resize). */
   private inkCss(doc: Document, key: string): string {
     if (this.ink?.doc !== doc || this.ink.key !== key) {
@@ -307,8 +335,7 @@ export class EpubView extends FileView {
     return this.ink.css;
   }
 
-  private colors(): Colors & { dark: boolean } {
-    const t: ThemeName = this.s.theme;
+  private colors(t: ThemeName = this.s.theme): Colors & { dark: boolean } {
     if (t !== "auto") return { ...THEMES[t], dark: t === "dark" };
     const cs = getComputedStyle(document.body);
     const dark = document.body.hasClass("theme-dark");
@@ -397,6 +424,7 @@ export class EpubView extends FileView {
     this.root.toggleClass("er-paged", this.paged || this.fixed);
     this.cols = this.paged && this.s.columns === 2 && this.wrap.clientWidth >= 700 ? 2 : 1;
     el.scrollLeft = 0; el.scrollTop = 0;
+    this.paint();
 
     if (this.fixed) {
       this.layoutFixed();
@@ -419,11 +447,8 @@ export class EpubView extends FileView {
       });
       // The book's own colours were chosen for white paper: keep them readable on a dark or sepia page.
       if (style && !reading && (c.dark || this.s.theme === "sepia")) style.textContent += "\n" + this.inkCss(doc, `${c.bg}|${c.fg}|${c.link}`);
-      this.wrap.style.background = c.bg;
-      this.root.style.setProperty("--er-bg", c.bg);
-      this.root.style.setProperty("--er-fg", c.fg);
       doc.getElementById("er-end")?.remove();
-      this.pageCount = this.paged ? Math.max(1, Math.ceil((el.scrollWidth - this.geo.hm - 1) / Math.max(1, this.geo.step))) : 1;
+      this.pageCount = this.paged ? countPages(el.scrollWidth, el.clientWidth, this.geo) : 1;
       if (this.paged) {
         // The browser does not count the margin after the last column as scrollable, so the last page would sit
         // one margin off. A tiny invisible marker at the far end gives it the full width to scroll to.
@@ -469,22 +494,82 @@ export class EpubView extends FileView {
     if (st) st.textContent = "html,body{margin:0;overflow:hidden}html{background:#fff}";
     const k = Math.min(this.wrap.clientWidth / w, this.wrap.clientHeight / h);
     frame.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;max-width:none;transform:translate(-50%,-50%) scale(${k})`;
-    this.wrap.style.background = this.colors().bg;
     this.pageCount = 1;
   }
 
   private relayout() {
     if (!this.doc || !this.frame || !this.frame.isConnected) return;
     if (this.wrap.clientWidth < 50) return;
+    const hold = this.pending ? null : this.holdPlace();
     const target = this.pending ?? { fraction: this.getFraction() };
     this.settling = true;
     this.layout(target);
+    if (hold) this.returnTo(hold);
     if (this.query) this.highlightSearch(-1);
     this.updateUi();
     window.setTimeout(() => { this.settling = false; }, 120);
   }
 
   /** Called when a reading setting changes (from the settings panel or another open book). */
+  /** Where the reader is, as a page number or a scroll position. */
+  private spot(): number { return this.paged ? this.page : this.doc?.documentElement.scrollTop ?? 0; }
+
+  /** The page (0-based) a place in the text is on. */
+  private pageOf(r: DOMRect): number {
+    const w = this.frame!.clientWidth, left = this.doc!.documentElement.scrollLeft, { hm, gap, step } = this.geo;
+    const x = this.sign() > 0 ? r.left + left : w - (r.right + left);
+    return Math.floor((x - hm + gap / 2) / step);
+  }
+
+  /**
+   * Find the first words on the screen. The same words are kept until the reader moves, so trying out sizes and
+   * margins back and forth ends where it began instead of drifting away.
+   */
+  private holdPlace(): Hold | null {
+    const doc = this.doc;
+    if (!doc || this.fixed || this.vertical) return null;
+    if (this.hold?.doc === doc && this.hold.spot === this.spot()) return this.hold;
+    const page = this.page;
+    const shown = (r: DOMRect | undefined) => !!r && (this.paged ? this.pageOf(r) >= page : r.bottom > 4);
+    const word = doc.createRange();
+    // The first drawn letter from `at` on: line breaks and indents in the book's source take no space on the page.
+    const letter = (n: Text, at: number): DOMRect | undefined => {
+      for (let i = at; i < n.length; i++) {
+        if (!n.data[i].trim()) continue;
+        word.setStart(n, i); word.setEnd(n, i + 1);
+        const r = word.getClientRects()[0];
+        if (r) return r;
+      }
+      return undefined;
+    };
+    const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+      if (!n.data.trim()) continue;
+      word.selectNodeContents(n);
+      const rects = word.getClientRects();
+      if (!shown(rects[rects.length - 1])) continue;
+      let lo = 0, hi = n.length - 1;            // a long paragraph may begin on an earlier page: find where this one starts
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const r = letter(n, mid);
+        if (!r || shown(r)) hi = mid; else lo = mid + 1;
+      }
+      if (!letter(n, lo)) continue;
+      return { doc, word, top: word.getBoundingClientRect().top, atStart: this.spot() <= 0, spot: this.spot() };
+    }
+    return null;
+  }
+
+  /** After a new layout: bring the same words back to the top of the screen. */
+  private returnTo(hold: Hold) {
+    const el = hold.doc.documentElement;
+    const r = hold.word.getClientRects()[0];
+    if (hold.atStart) this.setFraction(0);
+    else if (r && this.paged) this.goPage(this.pageOf(r), true);
+    else if (r) el.scrollTop += r.top - hold.top;
+    this.hold = { ...hold, spot: this.spot() };
+  }
+
   onSettingsChanged() { this.relayout(); this.refreshSettingsPanel(); }
 
   // ------------------------------------------------------------------ position
@@ -556,10 +641,7 @@ export class EpubView extends FileView {
     const frame = this.frame!, el = this.doc!.documentElement;
     if (this.paged) {
       const r = ("getClientRects" in t ? t.getClientRects()[0] : null) ?? t.getBoundingClientRect();
-      const w = frame.clientWidth, { hm, gap, step } = this.geo;
-      const x = this.sign() > 0 ? r.left + el.scrollLeft : w - (r.right + el.scrollLeft);
-      const page = Math.floor((x - hm + gap / 2) / step);
-      this.goPage(page, true);
+      this.goPage(this.pageOf(r), true);
     } else {
       const e = t instanceof Range ? t.startContainer.parentElement : t;
       e?.scrollIntoView({ block: center ? "center" : "start", inline: "start" });
@@ -662,6 +744,7 @@ export class EpubView extends FileView {
       this.root.addClass("er-dragging");
       if (!this.seeking) this.pushHistory();
     }
+    fillSlider(this.slider);
     this.wanted = Number(this.slider.value) / 1000;
     const index = this.locate(this.wanted).index;
     if (index !== this.index) this.showPlace(index, `${Math.round(this.wanted * 100)}%`);   // the page number follows once it is drawn
@@ -709,7 +792,7 @@ export class EpubView extends FileView {
     const page = this.fixed ? `Page ${this.index + 1} of ${book.spine.length}`
       : this.paged ? `Page ${this.page + 1} of ${this.pageCount}` : `Page ${screen.page} of ${screen.count}`;
     this.showPlace(this.index, `${page} · ${Math.round(pct * 100)}%`);
-    if (!this.dragging && !this.seeking) this.slider.value = String(Math.round(pct * 1000));   // never pull the slider from under a finger
+    if (!this.dragging && !this.seeking) { this.slider.value = String(Math.round(pct * 1000)); fillSlider(this.slider); }   // never pull the slider from under a finger
     this.root.style.setProperty("--er-progress", `${(pct * 100).toFixed(1)}%`);
     const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
     const rtl = this.sign() < 0;
@@ -1224,9 +1307,9 @@ export class EpubView extends FileView {
     const val = head.createDiv({ cls: "er-row-value" });
     const input = row.createEl("input", { type: "range", attr: { "data-ignore-swipe": "true" } });
     input.min = String(min); input.max = String(max); input.step = String(step);
-    input.oninput = () => { val.setText(fmt(Number(input.value))); };
+    input.oninput = () => { val.setText(fmt(Number(input.value))); fillSlider(input); this.preview({ [key]: Number(input.value) }); };
     input.onchange = () => this.change({ [key]: Number(input.value) });
-    this.setters.set(key, (v) => { input.value = String(v); val.setText(fmt(v)); });
+    this.setters.set(key, (v) => { input.value = String(v); val.setText(fmt(v)); fillSlider(input); });
   }
 
   private refreshSettingsPanel() {
@@ -1235,12 +1318,26 @@ export class EpubView extends FileView {
     const s = this.s;
     p.querySelectorAll<HTMLElement>(".er-seg").forEach((seg) => {
       const key = (seg.parentElement as HTMLElement).dataset.row as keyof ReaderSettings;
-      seg.querySelectorAll("button").forEach((b) => b.toggleClass("is-active", b.dataset.value === String(s[key])));
+      seg.querySelectorAll("button").forEach((b) => {
+        b.toggleClass("is-active", b.dataset.value === String(s[key]));
+        if (key !== "theme") return;
+        const c = this.colors(b.dataset.value as ThemeName);
+        b.style.setProperty("--er-page", c.bg);
+        b.style.setProperty("--er-ink", c.fg);
+      });
     });
     if (this.fontSelect) this.fontSelect.value = s.fontFamily;
     for (const key of ["fontSize", "lineHeight", "margin"] as const) this.setters.get(key)?.(s[key]);
     p.toggleClass("is-book-look", s.look === "book");
     p.toggleClass("is-scroll", s.mode === "scroll");
+  }
+
+  /** While a settings slider moves, show the result on the page at once. It is saved when the slider is let go. */
+  private preview(patch: Partial<ReaderSettings>) {
+    this.plugin.settings = cleanSettings({ ...this.plugin.settings, ...patch });
+    if (this.previewing) return;
+    this.previewing = true;
+    window.requestAnimationFrame(() => { this.previewing = false; this.relayout(); });
   }
 
   private change(patch: Partial<ReaderSettings>) {

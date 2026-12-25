@@ -1,10 +1,43 @@
 /* EPUB Reader */
-.view-content.er-root { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; outline: none; background: var(--er-bg, var(--background-primary)); padding: 0 0 var(--er-inset, 0px); overflow: hidden; }
+.view-content.er-root { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; outline: none; background: var(--er-bg, var(--background-primary)); padding: 0; overflow: hidden; }
 /* Obsidian paints this area with a stronger rule; the page colour should reach the bottom edge. */
 .workspace-split.mod-root .view-content.er-root { background: var(--er-bg, var(--background-primary)); }
+/* With a theme of its own (light, sepia, dark) the whole reader takes the page's tone, bars and panels a shade stronger. */
+.view-content.er-themed {
+  --background-primary: color-mix(in srgb, var(--er-fg) 7%, var(--er-bg));
+  --background-secondary: color-mix(in srgb, var(--er-fg) 12%, var(--er-bg));
+  --background-modifier-border: color-mix(in srgb, var(--er-fg) 20%, var(--er-bg));
+  --background-modifier-hover: color-mix(in srgb, var(--er-fg) 10%, transparent);
+  --background-modifier-form-field: var(--er-bg);
+  --interactive-normal: var(--er-bg);
+  --interactive-hover: var(--er-bg);
+  --dropdown-background: var(--er-bg);
+  --dropdown-background-hover: var(--er-bg);
+  --dropdown-icon-background: transparent;
+  --text-normal: var(--er-fg);
+  --text-muted: color-mix(in srgb, var(--er-fg) 86%, var(--er-bg));
+  --text-faint: color-mix(in srgb, var(--er-fg) 74%, var(--er-bg));
+  --icon-color: color-mix(in srgb, var(--er-fg) 86%, var(--er-bg));
+  --icon-color-hover: var(--er-fg);
+  --slider-track-background: color-mix(in srgb, var(--er-fg) 25%, var(--er-bg));
+  color: var(--er-fg);
+}
+/* Obsidian's accent (often a blue or grey) is hard to see on sepia: a brown that belongs to the page instead. */
+.view-content.er-sepia {
+  --interactive-accent: #85572c;
+  --interactive-accent-hover: #704820;
+  --text-accent: #85572c;
+  --text-on-accent: #ffffff;
+}
+/* Sliders are filled up to the handle. */
+.view-content.er-root input[type="range"] {
+  background-image: linear-gradient(var(--interactive-accent), var(--interactive-accent));
+  background-repeat: no-repeat;
+  background-size: calc(var(--slider-thumb-width, 18px) / 2 + (100% - var(--slider-thumb-width, 18px)) * var(--er-fill, 0)) 100%;
+}
 .er-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--background-primary); border-color: var(--background-modifier-border); z-index: 5; flex: none; }
 .er-top { border-bottom: 1px solid var(--background-modifier-border); }
-.er-bottom { flex-direction: column; align-items: stretch; gap: 0; border-top: 1px solid var(--background-modifier-border); padding: 6px 12px calc(2px + env(safe-area-inset-bottom, 0px)); }
+.er-bottom { flex-direction: column; align-items: stretch; gap: 0; border-top: 1px solid var(--background-modifier-border); padding: 6px 12px calc(2px + env(safe-area-inset-bottom, 0px) + var(--er-inset, 0px)); }
 .er-bottom-row { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .er-title { flex: 1; text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 .er-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; }
@@ -14,6 +47,7 @@
 .er-status { flex: 0 1 auto; min-width: 0; font-size: var(--font-ui-smaller); color: var(--text-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .er-status { display: flex; justify-content: center; }
 .er-status .er-place-title { overflow: hidden; text-overflow: ellipsis; }
+.er-place-info { font-variant-numeric: tabular-nums; }
 .er-status .er-place-info { flex: none; }
 .er-status .er-place-title:not(:empty) + .er-place-info::before { content: "\00a0\00b7\00a0"; }
 .er-drag-info { display: none; }
@@ -93,6 +127,10 @@
 .er-settings.is-scroll [data-row=columns] { opacity: .4; pointer-events: none; }
 .er-hint { font-size: var(--font-ui-smaller); color: var(--text-faint); margin-top: 8px; }
 .er-overlay-bars .er-seg button { padding: 12px 4px; }
+/* Each theme button shows the colours it gives the page. */
+.er-row[data-row="theme"] .er-seg { border: 0; border-radius: 0; gap: 8px; overflow: visible; }
+.er-row[data-row="theme"] .er-seg button { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--er-page); color: var(--er-ink); }
+.er-row[data-row="theme"] .er-seg button.is-active { border-color: var(--interactive-accent); box-shadow: 0 0 0 1px var(--interactive-accent); font-weight: 600; }
 
 /* Footnote pop-up */
 .er-popup { position: absolute; z-index: 8; width: min(420px, calc(100% - 16px)); max-height: 45%; display: flex; flex-direction: column; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); box-shadow: var(--shadow-l); }

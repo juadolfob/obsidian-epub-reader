@@ -2,6 +2,16 @@
 
 What changed in each release. Newest first.
 
+## 0.2.1 (2026-12-25)
+
+- Text size, line spacing and margins change the page while you move the slider.
+- Changing the layout keeps the words at the top of the screen where they are.
+- Two pages share the margin, with a small gutter between them, instead of repeating it in the middle.
+- With the light, sepia and dark themes, the bars and panels take the page's colour, a shade stronger.
+- Sepia: darker small labels and a brown highlight, both easier to see.
+- Theme buttons show their own colours, and sliders are filled up to the handle.
+- The strip under the bottom bar has the bar's colour again.
+
 ## 0.2.0 (2026-12-25)
 
 - The page follows the slider while you drag it.

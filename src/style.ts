@@ -19,16 +19,26 @@ export interface StyleEnv {
 
 const MONO = FONT_STACKS.mono;
 
+const MIN_GUTTER = 40, MAX_GUTTER = 80;   // px between two pages side by side
+
 export interface PageGeometry { hm: number; gap: number; col: number; step: number; }
 
 /** Side margin, column width and the distance one page turn moves, for page mode. */
 export function pageGeometry(marginPct: number, width: number, cols: number): PageGeometry {
   // Never let the margins eat the text: keep at least ~160px of text (120px per column) whatever the slider says.
-  const room = cols > 1 ? Math.floor((width - 120 * cols) / 3) : Math.floor((width - 160) / 2);
-  const hm = Math.max(cols > 1 ? 24 : 0, Math.min(Math.round((width * marginPct) / 100), room));
-  const gap = cols > 1 ? Math.max(hm, 40) : 2 * hm;
+  const room = cols > 1 ? Math.floor((width - 120 * cols - MAX_GUTTER) / 2) : Math.floor((width - 160) / 2);
+  // Two pages share the width, so each takes its margin from its own half. Between them there is only a gutter:
+  // repeating a wide margin in the middle would leave no room for the text.
+  const hm = Math.max(cols > 1 ? 24 : 0, Math.min(Math.round((width * marginPct) / 100 / cols), room));
+  const gap = cols > 1 ? Math.min(MAX_GUTTER, Math.max(MIN_GUTTER, hm)) : 2 * hm;
   const col = Math.max(120, Math.floor((width - 2 * hm - (cols - 1) * gap) / cols));
   return { hm, gap, col, step: width - 2 * hm + gap };
+}
+
+/** How many pages (screenfuls) a chapter laid out in columns takes. */
+export function countPages(scrollWidth: number, width: number, geo: PageGeometry): number {
+  if (scrollWidth <= width + 1) return 1;   // nothing past the first screen
+  return Math.max(1, Math.ceil((scrollWidth - geo.hm - 1) / Math.max(1, geo.step)));
 }
 
 export function buildCss(s: ReaderSettings, env: StyleEnv): string {
@@ -67,6 +77,9 @@ export function buildCss(s: ReaderSettings, env: StyleEnv): string {
   if (env.paged) {
     out.push(`html{padding:0!important;margin:0!important;overflow:hidden!important;height:${env.height}px!important}`);
     out.push(`body{box-sizing:border-box!important;margin:0!important;max-width:none!important;width:${env.width}px!important;height:${env.height}px!important;padding:${vm}px ${hm}px!important;column-width:${geo.col}px!important;column-gap:${geo.gap}px!important;column-fill:auto!important;overflow:visible!important}`);
+    // Side margins wider than the gutter would show slivers of the pages before and after: cover those edges.
+    const edge = hm - geo.gap;
+    if ((env.cols ?? 1) > 1 && edge > 0) out.push(`html::before,html::after{content:"";position:fixed;top:0;bottom:0;width:${edge}px;background:${bg};z-index:2147483647;pointer-events:none}html::before{left:0}html::after{right:0}`);
     out.push(`img,svg,video{max-height:${env.height - 2 * vm}px;object-fit:contain}img,figure,table,pre,blockquote{break-inside:avoid}h1,h2,h3,h4,h5,h6{break-after:avoid}`);
   } else {
     out.push(`html{padding:0 ${hm}px!important}`);

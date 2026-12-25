@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bookId, locatePercent, makeProgress, newest, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, screenOf, serializeProgress } from "../src/progress.ts";
 import { findMatches, snippet } from "../src/search.ts";
 import { findImports, modernizeCss, rewriteUrls } from "../src/css.ts";
-import { buildCss, pageGeometry } from "../src/style.ts";
+import { buildCss, countPages, pageGeometry } from "../src/style.ts";
 import { cleanSettings, DEFAULT_SETTINGS, THEMES } from "../src/settings.ts";
 
 const book = { id: "abc", title: "T", author: "A", path: "T.epub" };
@@ -160,6 +160,34 @@ test("style: big margins still leave readable text", () => {
   assert.match(buildCss({ ...DEFAULT_SETTINGS, look: "reading", margin: 40 }, env), /html\{padding:0 107px!important\}/);
 });
 
+test("style: two pages share the margin, with only a gutter between them", () => {
+  const one = pageGeometry(30, 1800, 1), two = pageGeometry(30, 1800, 2);
+  assert.deepEqual(two, { hm: 270, gap: 80, col: 590, step: 1340 });
+  assert.ok(two.col > one.col * 0.75);                    // close to the single page, not a sliver
+  for (const w of [700, 1000, 1800, 2600]) for (let m = 0; m <= 40; m += 5) {
+    const g = pageGeometry(m, w, 2);
+    assert.ok(g.gap >= 40 && g.gap <= 80 && g.col >= 120, `${w} ${m}`);
+    assert.ok(Math.abs(2 * g.hm + 2 * g.col + g.gap - w) <= 1, `fills ${w} at ${m}`);
+    assert.ok(g.hm < g.col + g.gap, "at most one neighbouring page shows, and it is covered");
+  }
+});
+
+test("style: neighbouring pages are covered only when the margin is wider than the gutter", () => {
+  const env = { colors: THEMES.sepia, obsidianFont: "", width: 1800, height: 900, paged: true, cols: 2 };
+  assert.match(buildCss({ ...DEFAULT_SETTINGS, margin: 30 }, env), /html::before,html::after\{[^}]*width:190px;background:#f4ecd8/);
+  assert.doesNotMatch(buildCss({ ...DEFAULT_SETTINGS, margin: 3 }, env), /html::before/);
+  assert.doesNotMatch(buildCss({ ...DEFAULT_SETTINGS, margin: 30 }, { ...env, cols: 1 }), /html::before/);
+});
+
+test("style: page count, also when wide margins hide the end of a short chapter", () => {
+  const g = pageGeometry(40, 1800, 2);
+  assert.equal(countPages(1800, 1800, g), 1);
+  const edge = (cols: number) => g.hm + cols * (g.col + g.gap) - g.gap;   // where the last column ends
+  assert.equal(countPages(edge(3), 1800, g), 2);
+  assert.equal(countPages(edge(4), 1800, g), 2);
+  assert.equal(countPages(edge(5), 1800, g), 3);
+});
+
 test("style: page mode uses columns, scroll mode does not; book look keeps the book's CSS free", () => {
   const env = { colors: THEMES.sepia, obsidianFont: "", width: 800, height: 600, paged: true };
   const page = buildCss({ ...DEFAULT_SETTINGS, look: "reading", mode: "page", margin: 10 }, env);
@@ -167,9 +195,9 @@ test("style: page mode uses columns, scroll mode does not; book look keeps the b
   assert.match(page, /column-gap:160px/);
   assert.match(page, /background:#f4ecd8/);
   const wide = buildCss({ ...DEFAULT_SETTINGS, look: "reading", mode: "page", margin: 5 }, { ...env, width: 1200, cols: 2 });
-  assert.match(wide, /column-width:510px/);   // (1200 - 2*60 - 60) / 2
-  assert.match(wide, /column-gap:60px/);
-  assert.deepEqual(pageGeometry(5, 1200, 2), { hm: 60, gap: 60, col: 510, step: 1140 });
+  assert.match(wide, /column-width:550px/);   // (1200 - 2*60 - 60) / 2
+  assert.match(wide, /column-gap:40px/);
+  assert.deepEqual(pageGeometry(5, 1200, 2), { hm: 30, gap: 40, col: 550, step: 1180 });
   assert.equal(pageGeometry(10, 800, 1).step, 800);
   assert.equal(pageGeometry(0, 800, 2).hm, 24);
   const scroll = buildCss({ ...DEFAULT_SETTINGS, look: "reading" }, { ...env, paged: false });
