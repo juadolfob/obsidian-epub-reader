@@ -2,6 +2,11 @@
 
 What changed in each release. Newest first.
 
+## 0.1.8 (2026-12-25)
+
+- On phones, smaller top and bottom margins leave more room to read.
+- On phones, the bars hide shortly after a book opens and when you turn a page or scroll. Tap the middle to bring them back.
+
 ## 0.1.7 (2026-12-25)
 
 - On phones, Obsidian's floating toolbar no longer covers the page or the progress slider.

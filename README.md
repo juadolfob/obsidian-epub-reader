@@ -14,7 +14,7 @@ Click an `.epub` file in the file list. That is all.
   Tap a picture to enlarge it.
 - **Settings:** theme (follow Obsidian, light, sepia, dark), scroll or pages, one or two pages per view, the book's
   own look or a reading look (font, size, line spacing, margins), text size.
-- **On a phone:** tap the middle of the page to hide or show the bars.
+- **On a phone:** the bars hide while you read; tap the middle of the page to show or hide them.
 - **Your place** is remembered per book, in a small file in the plugin's own folder
   (`.obsidian/plugins/epub-reader/progress/`), so it travels with a vault you sync by Git or a file sync. Uninstalling the
   plugin deletes it, and Obsidian Sync does not carry it: in either case, set a vault folder in the settings (with

@@ -68,6 +68,7 @@ export class EpubView extends FileView {
   private lastSaved = "";
   private wheelAt = 0;
   private resizeTimer: number | null = null;
+  private barsTimer: number | null = null;
   private cols = 1;
   private pending: Target | null = null;
   private geo: PageGeometry = { hm: 0, gap: 0, col: 100, step: 100 };
@@ -159,6 +160,7 @@ export class EpubView extends FileView {
       this.resizeTimer = window.setTimeout(() => this.relayout(), 150);
     });
     ro.observe(this.wrap);
+    this.registerDomEvent(root, "pointerdown", (e) => { if ((e.target as Element).closest(".er-bar, .er-panel")) this.keepBars(); });
     this.register(() => ro.disconnect());
     // Coming back to this tab (or to the window): the page should have the keyboard again.
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
@@ -211,6 +213,8 @@ export class EpubView extends FileView {
     }
     await this.openChapter(index, { fraction, silent: true });
     this.root.focus();
+    // On phones the bars show for a moment, then leave the whole page to the text. A tap in the middle brings them back.
+    if (Platform.isMobile) this.barsTimer = window.setTimeout(() => { if (!this.root.querySelector(".er-panel.is-open")) this.hideBars(); }, 2500);
   }
 
   async onUnloadFile(_file: TFile) {
@@ -223,7 +227,21 @@ export class EpubView extends FileView {
     this.resetBook();
   }
 
+  /** Where the bars float over the text (phones): put them away. */
+  private hideBars() {
+    this.keepBars();
+    if (this.root.hasClass("er-overlay-bars")) this.root.addClass("er-ui-hidden");
+  }
+
+  /** Cancel the automatic hiding, because the reader is using the bars. */
+  private keepBars() {
+    if (this.barsTimer !== null) window.clearTimeout(this.barsTimer);
+    this.barsTimer = null;
+  }
+
   private resetBook() {
+    this.keepBars();
+    this.root?.removeClass("er-ui-hidden");
     this.token++;
     this.searchToken++;
     this.frame?.remove();
@@ -351,7 +369,7 @@ export class EpubView extends FileView {
       if (style) style.textContent = buildCss(this.s, {
         colors: c, dark: c.dark, obsidianFont: getComputedStyle(document.body).getPropertyValue("--font-text").trim(),
         width: frame.clientWidth || w, height: h, paged: this.paged, cols: this.cols, writingMode: this.bookWriting, direction: this.bookDir,
-        vpad: Platform.isMobile ? 56 : 20,
+        vpad: Platform.isMobile ? 24 : 20,   // phones: small, the bars get out of the way instead (see hideBars)
       });
       doc.querySelectorAll("style[data-book]").forEach((s) => {
         if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");
@@ -624,6 +642,10 @@ export class EpubView extends FileView {
       const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now();
       sy0AtEdge = this.edgeState();
     }, { passive: true });
+    doc.addEventListener("touchmove", (e) => {
+      // scrolling to read also puts the bars away
+      if (!this.paged && Math.abs(e.touches[0].clientY - sy) > 30) this.hideBars();
+    }, { passive: true });
     doc.addEventListener("touchend", (e) => {
       if (e.changedTouches.length === 0) return;
       const t = e.changedTouches[0];
@@ -635,6 +657,7 @@ export class EpubView extends FileView {
       }
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 800) {
         this.busyUntil = Date.now() + 400;
+        this.hideBars();
         this.turn(dx < 0 ? this.sign() as 1 | -1 : (-this.sign() as 1 | -1));
       }
     }, { passive: true });
@@ -704,8 +727,12 @@ export class EpubView extends FileView {
     const x = e.clientX / w;
     if ((this.paged || this.fixed) && (x < 0.3 || x > 0.7)) {
       const forward = (x > 0.7) === (this.sign() > 0);
+      this.hideBars();
       this.turn(forward ? 1 : -1);
-    } else this.root.toggleClass("er-ui-hidden", !this.root.hasClass("er-ui-hidden"));
+    } else {
+      this.keepBars();
+      this.root.toggleClass("er-ui-hidden", !this.root.hasClass("er-ui-hidden"));
+    }
   }
 
   // ------------------------------------------------------------------ links and footnotes
