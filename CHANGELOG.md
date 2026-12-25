@@ -2,6 +2,10 @@
 
 What changed in each release. Newest first.
 
+## 0.2.3 (2026-12-25)
+
+- Opening search no longer shifts the page and the panels sideways.
+
 ## 0.2.2 (2026-12-25)
 
 - The three-dot menu opens on books, with the usual file actions (rename, move, delete, bookmark and more).

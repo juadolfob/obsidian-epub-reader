@@ -1097,7 +1097,8 @@ export class EpubView extends FileView {
     this.closePanels();
     if (!open) return;
     panel.addClass("is-open");
-    if (which === "search") window.setTimeout(() => this.searchInput.focus(), 50);
+    // The panel is still sliding in: without preventScroll the browser would drag the whole page towards the box.
+    if (which === "search") window.setTimeout(() => this.searchInput.focus({ preventScroll: true }), 50);
     if (which === "toc") panel.querySelector(".is-current")?.scrollIntoView({ block: "center" });
     if (which === "settings") this.refreshSettingsPanel();
   }
