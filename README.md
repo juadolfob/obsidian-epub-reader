@@ -51,7 +51,7 @@ npm run typecheck
 `tests/feature-book.ts` builds a book with every kind of content, for trying the reader by hand:
 `node tests/feature-book.ts "Feature Test Book.epub"`.
 
-Release: bump `version` in `manifest.json` and `package.json`, add it to `versions.json`, commit, then push a tag equal
+Release: add an entry to `CHANGELOG.md`, bump `version` in `manifest.json` and `package.json`, add it to `versions.json`, commit, then push a tag equal
 to the version (for example `0.1.1`). The workflow builds and creates the GitHub release.
 
 ## Licence
