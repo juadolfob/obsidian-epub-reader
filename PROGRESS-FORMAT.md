@@ -1,7 +1,7 @@
 # Reading-place file (shared by EPUB File Reader and Read Faster)
 
-One small JSON file per book, kept **inside the vault** (default folder `Read Faster/progress/`, changeable in
-EPUB File Reader's settings), so it syncs with the vault. It is not kept in `data.json`, which does not sync.
+One small JSON file per book, kept **inside the vault** (default folder `EPUB File Reader/progress/`, changeable in
+EPUB File Reader's settings; up to 0.1.4 it was `Read Faster/progress/`, which is still read), so it syncs with the vault. It is not kept in `data.json`, which does not sync.
 
 File name: `<title-slug>-<book id>.json`, for example `the-time-machine-k3j9x0a1b2.json`.
 The book id is a hash of the book's own identifier and title, so the same book has the same file on every

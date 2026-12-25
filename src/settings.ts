@@ -26,8 +26,10 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   fontFamily: "serif",
   lineHeight: 1.6,
   margin: 5,
-  progressFolder: "Read Faster/progress",
+  progressFolder: "EPUB File Reader/progress",
 };
+
+export const OLD_PROGRESS_FOLDER = "Read Faster/progress"; // the default up to 0.1.4
 
 export const MAX_MARGIN = 40; // percent of the width on each side
 
@@ -50,6 +52,13 @@ export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_S
     margin: num(o.margin, 0, MAX_MARGIN, defaults.margin),
     progressFolder: folder,
   };
+}
+
+/** Settings as read at start-up: whoever still has the old default folder gets the new one. */
+export function loadSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_SETTINGS): ReaderSettings {
+  const s = cleanSettings(raw, defaults);
+  if (s.progressFolder === OLD_PROGRESS_FOLDER) s.progressFolder = defaults.progressFolder;
+  return s;
 }
 
 export interface Colors { bg: string; fg: string; link: string; }

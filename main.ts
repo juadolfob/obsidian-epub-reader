@@ -1,7 +1,7 @@
 import { Notice, Platform, Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
 import { EpubView, VIEW_TYPE } from "./src/view.ts";
-import { cleanSettings, DEFAULT_SETTINGS } from "./src/settings.ts";
+import { cleanSettings, DEFAULT_SETTINGS, loadSettings } from "./src/settings.ts";
 import type { ReaderSettings } from "./src/settings.ts";
 
 export default class EpubReaderPlugin extends Plugin {
@@ -10,7 +10,7 @@ export default class EpubReaderPlugin extends Plugin {
   async onload() {
     // Phones read in pages by default; desktop scrolls. The saved choice wins.
     const defaults: ReaderSettings = { ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll" };
-    this.settings = cleanSettings(await this.loadData(), defaults);
+    this.settings = loadSettings(await this.loadData(), defaults);
 
     this.registerView(VIEW_TYPE, (leaf) => new EpubView(leaf, this));
     try {
@@ -48,7 +48,8 @@ export default class EpubReaderPlugin extends Plugin {
   async updateSettings(patch: Partial<ReaderSettings>) {
     this.settings = cleanSettings({ ...this.settings, ...patch });
     await this.saveData(this.settings);
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) (leaf.view as EpubView).onSettingsChanged();
+    // A tab that has not been opened yet (a deferred view) has no reader to update.
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) if (leaf.view instanceof EpubView) leaf.view.onSettingsChanged();
   }
 }
 
@@ -70,7 +71,11 @@ class EpubReaderSettingTab extends PluginSettingTab {
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
       { name: "Reading place folder", desc: FOLDER_DESC, control: { type: "text", key: "progressFolder", placeholder: DEFAULT_SETTINGS.progressFolder } },
-      { name: "Reset reading settings", desc: RESET_DESC, action: () => void this.reset() },
+      {
+        name: "Reset reading settings",
+        desc: RESET_DESC,
+        render: (setting) => { setting.addButton((b) => b.setButtonText("Reset").onClick(() => void this.reset())); },
+      },
     ];
   }
 

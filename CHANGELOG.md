@@ -2,6 +2,12 @@
 
 What changed in each release. Newest first.
 
+## 0.1.5 (2026-12-25)
+
+- Reading places are now saved in `EPUB File Reader/progress/`. Places saved in `Read Faster/progress/` are still found.
+- The "Reset reading settings" button is back on Obsidian 1.13 and later.
+- Changing a setting no longer fails when a book is open in a tab that hasn't been shown yet.
+
 ## 0.1.4 (2026-12-23)
 
 - Progress reads 0% on the first screen and 100% on the last.

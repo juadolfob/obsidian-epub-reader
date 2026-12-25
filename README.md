@@ -15,8 +15,9 @@ Click an `.epub` file in the file list. That is all.
 - **Settings:** theme (follow Obsidian, light, sepia, dark), scroll or pages, one or two pages per view, the book's
   own look or a reading look (font, size, line spacing, margins), text size.
 - **On a phone:** tap the middle of the page to hide or show the bars.
-- **Your place** is remembered per book, in a small file inside the vault (default `Read Faster/progress/`), so it
-  syncs with the vault. See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
+- **Your place** is remembered per book, in a small file inside the vault (default `EPUB File Reader/progress/`), so it
+  syncs with the vault. With Obsidian Sync, turn on **Sync all other types**, because it skips these files by default.
+  See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
 
 ## What it shows
 
