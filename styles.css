@@ -36,6 +36,10 @@
 .er-overlay-bars.er-ui-hidden .er-bottom { transform: translateY(calc(100% + var(--er-bottom) + 8px)); }
 .is-phone.is-floating-nav .er-overlay-bars .er-bottom, .is-phone.auto-full-screen .er-overlay-bars .er-bottom { padding-bottom: 4px; }
 
+/* While the bars are away (phones), a thin line at the bottom shows how far into the book you are. */
+.er-line { display: none; }
+.er-overlay-bars.er-ui-hidden .er-line { display: block; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 4; pointer-events: none; background: linear-gradient(to right, var(--interactive-accent) var(--er-progress, 0%), var(--background-modifier-border) var(--er-progress, 0%)); }
+
 /* Panels */
 .er-panel { position: absolute; top: 0; bottom: 0; width: min(360px, 88%); background: var(--background-primary); border: 0 solid var(--background-modifier-border); z-index: 6; overflow-y: auto; transform: translateX(-105%); transition: transform .18s; box-shadow: var(--shadow-l); visibility: hidden; }
 .er-panel-left { left: 0; border-right-width: 1px; }

@@ -160,6 +160,7 @@ export class EpubView extends FileView {
       this.resizeTimer = window.setTimeout(() => this.relayout(), 150);
     });
     ro.observe(this.wrap);
+    root.createDiv({ cls: "er-line" });
     this.registerDomEvent(root, "pointerdown", (e) => { if ((e.target as Element).closest(".er-bar, .er-panel")) this.keepBars(); });
     this.register(() => ro.disconnect());
     // Coming back to this tab (or to the window): the page should have the keyboard again.
@@ -580,6 +581,7 @@ export class EpubView extends FileView {
     text += `${Math.round(pct * 100)}%`;
     this.statusEl.setText(text);
     this.slider.value = String(Math.round(pct * 1000));
+    this.root.style.setProperty("--er-progress", `${(pct * 100).toFixed(1)}%`);
     const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
     const rtl = this.sign() < 0;
     this.prevPg.disabled = rtl ? atEnd : atStart;

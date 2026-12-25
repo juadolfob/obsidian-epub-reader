@@ -2,6 +2,10 @@
 
 What changed in each release. Newest first.
 
+## 0.1.9 (2026-12-25)
+
+- On phones, a thin line at the bottom shows your progress while the bars are hidden.
+
 ## 0.1.8 (2026-12-25)
 
 - On phones, smaller top and bottom margins leave more room to read.
