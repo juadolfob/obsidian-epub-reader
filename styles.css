@@ -202,3 +202,13 @@
 .er-lib-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .er-lib-percent { font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .er-lib-empty { padding: 8px 0; color: var(--text-muted); }
+
+/* ![[Book.epub#...]] in a note */
+.er-embed-text { max-height: var(--popover-height, 400px); overflow: auto; }
+.er-embed-text > :first-child { margin-top: 0; }
+.er-embed-text > :last-child { margin-bottom: 0; }
+.er-embed-text { padding-inline-start: var(--size-4-4, 16px); border-inline-start: 2px solid var(--interactive-accent); }
+.er-embed-from { display: block; margin-top: 4px; padding-inline-start: var(--size-4-4, 16px); font-size: var(--font-ui-smaller); color: var(--text-muted); cursor: pointer; }
+.er-embed-message { color: var(--text-muted); font-size: var(--font-ui-small); }
+.er-embed-book { display: flex; gap: 12px; align-items: center; cursor: pointer; }
+.er-embed-book img { width: 72px; margin: 0; border-radius: var(--radius-s); box-shadow: var(--shadow-s); cursor: pointer; }

@@ -1,13 +1,21 @@
-# Reading-place file (shared by EPUB File Reader and Read Faster)
+# Reading places (EPUB File Reader)
 
-One small JSON file per book, kept **inside the vault**. The default folder is
-`.obsidian/plugins/epub-reader/progress/` (under the vault's config folder); a different vault folder can be chosen in
-EPUB File Reader's settings. The defaults of earlier versions, `EPUB File Reader/progress/` (0.1.5) and
-`Read Faster/progress/` (up to 0.1.4), are still read. It is not kept in `data.json`, so that books do not share one file.
+Kept in two places inside the vault:
 
-File name: `<title-slug>-<book id>.json`, for example `the-time-machine-k3j9x0a1b2.json`.
-The book id is a hash of the book's own identifier and title, so the same book has the same file on every
-device, whatever the `.epub` file is called or where it is stored.
+- **`.obsidian/epub-reader-progress.json`** (in the vault's config folder) is shared by all devices: one JSON object with an
+  entry per book, under the book's id. It is directly in the config folder because Obsidian Sync skips folders in there.
+- **`.obsidian/plugins/epub-reader/progress/`** has this device's own copy of each place, one file per book, named
+  `<title-slug>-<book id>.json`. When two devices change the shared file before syncing, one of them can lose a place in it;
+  that device then puts it back from its own copy.
+
+For each book the newest `updated` wins. The shared file is written about 20 seconds after a place changes, and when the
+app goes to the background. A place stays when its book is deleted, so the book opens there if it comes back.
+
+Folders of earlier versions are read once at each start: the one chosen in the settings (up to 0.5.0),
+`EPUB File Reader/progress/` (0.1.5) and `Read Faster/progress/` (up to 0.1.4).
+
+The book id is a hash of the book's own identifier and title, so the same book has the same id on every device, whatever the
+`.epub` file is called or where it is stored. An entry, which is also what each copy contains:
 
 ```json
 {
@@ -33,14 +41,12 @@ device, whatever the `.epub` file is called or where it is stored.
 
 ## PDFs and notes
 
-They use the same file, with `position.href` set to `"pdf"` or `"note"`. For a PDF, `spine` is the page (0 is the first), the
+They use the same entries, with `position.href` set to `"pdf"` or `"note"`. For a PDF, `spine` is the page (0 is the first), the
 title is always `PDF`, and the id is a hash of the fingerprint inside the PDF and its number of pages. For a note,
 `fraction` is the line at the top of the screen as a share of all lines, and the id is a hash of its path.
 
-## Rules for anything that writes this file
+## Rules for anything that writes the shared file
 
-- Read the existing file first and keep every field you do not know. Read Faster adds its own fields
-  (for example a `readFaster` object with the word number, the words around it and the speed); EPUB File Reader
-  leaves them alone.
-- Change `updated` whenever you change `position` or `percent`.
-- Write the whole file in one go (it is a few hundred bytes).
+- Read it first, change only the entries you mean to, and keep every entry and field you do not know.
+- Change `updated` whenever you change something in an entry.
+- Write the whole file in one go.

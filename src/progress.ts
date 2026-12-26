@@ -1,5 +1,5 @@
-// Reading place, saved as one small JSON file per book inside the vault (not in data.json), so it syncs.
-// The format is documented in PROGRESS-FORMAT.md. Read Faster will read and write the same file.
+// Reading places: what is saved for each book, and the one file that shares them between devices.
+// The format is documented in PROGRESS-FORMAT.md.
 
 export const PROGRESS_FORMAT = "read-faster-progress";
 export const PROGRESS_VERSION = 1;
@@ -46,10 +46,14 @@ const clamp01 = (n: unknown): number => (typeof n === "number" && isFinite(n) ? 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v) : "");
 
+function parseJson(content: string): unknown {
+  try { return JSON.parse(content); } catch { return null; }
+}
+
 /** Read a progress file's text. Returns null if it is not a valid progress file. */
-export function parseProgress(content: string): ProgressFile | null {
-  let raw: unknown;
-  try { raw = JSON.parse(content); } catch { return null; }
+export function parseProgress(content: string): ProgressFile | null { return checkProgress(parseJson(content)); }
+
+function checkProgress(raw: unknown): ProgressFile | null {
   if (!isRecord(raw) || raw.format !== PROGRESS_FORMAT || typeof raw.version !== "number") return null;
   const { book, position } = raw;
   if (!isRecord(book) || !isRecord(position)) return null;
@@ -69,6 +73,28 @@ export function serializeProgress(p: ProgressFile): string {
   return JSON.stringify(p, null, 2) + "\n";
 }
 
+/** The shared file: one entry per book, under the book's id. A damaged file counts as empty. */
+export function parseShared(content: string): Map<string, ProgressFile> {
+  const raw = parseJson(content), places = new Map<string, ProgressFile>();
+  for (const [id, entry] of Object.entries(isRecord(raw) ? raw : {})) {
+    const p = checkProgress(entry);
+    if (p) places.set(id, p);
+  }
+  return places;
+}
+
+/** The shared file's new text: `mine` goes in where it is newer, everything else stays. The same text comes back if nothing is. */
+export function mergeShared(content: string, mine: Iterable<ProgressFile>): string {
+  const raw = parseJson(content), entries: Record<string, unknown> = isRecord(raw) ? { ...raw } : {}, there = parseShared(content);
+  let changed = false;
+  for (const p of mine) {
+    if (p.updated <= (there.get(p.book.id)?.updated ?? -1)) continue;
+    entries[p.book.id] = p;
+    changed = true;
+  }
+  return changed ? `{\n${Object.entries(entries).map(([id, p]) => `${JSON.stringify(id)}: ${JSON.stringify(p)}`).join(",\n")}\n}\n` : content;
+}
+
 /** Build the file to save. Fields we don't know about (from `previous`) are kept. */
 export function makeProgress(
   previous: ProgressFile | null,
@@ -86,12 +112,6 @@ export function makeProgress(
     percent: clamp01(percent),
     updated: now,
   };
-}
-
-export function newest(a: ProgressFile | null, b: ProgressFile | null): ProgressFile | null {
-  if (!a) return b;
-  if (!b) return a;
-  return b.updated > a.updated ? b : a;
 }
 
 /**

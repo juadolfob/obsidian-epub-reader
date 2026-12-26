@@ -1,13 +1,13 @@
 // The reader: opens an .epub, shows one chapter at a time in a sandboxed frame, and wires up
 // pages, contents, search, footnotes, images, settings and the saved place.
 
-import { FileView, Notice, Platform, setIcon } from "obsidian";
-import type { Menu, MenuItem, TFile, WorkspaceLeaf } from "obsidian";
+import { FileView, Menu, Notice, Platform, setIcon } from "obsidian";
+import type { MenuItem, TFile, WorkspaceLeaf } from "obsidian";
 import type EpubReaderPlugin from "../main.ts";
 import { ZipReader } from "./zip.ts";
 import { chapterTitle, DrmError, loadEpub } from "./epub.ts";
 import type { EpubBook } from "./epub.ts";
-import { buildChapterHtml, collectText, parseChapter, Resources } from "./chapter.ts";
+import { buildChapterHtml, collectText, lettersOf, parseChapter, plainCopy, rangeAt, rangeOf, Resources } from "./chapter.ts";
 import { isExternal, resolveHref } from "./paths.ts";
 import { decodeText } from "./text.ts";
 import { buildCss, countPages, pageGeometry } from "./style.ts";
@@ -20,7 +20,9 @@ import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpin
 import type { ProgressFile } from "./progress.ts";
 import { findMatches, snippet } from "./search.ts";
 import type { Match } from "./search.ts";
-import { ProgressStore } from "./progress-store.ts";
+import { asQuote, findPlace, linkText, placeLink } from "./passage.ts";
+import type { Place } from "./passage.ts";
+import { shortTitle } from "./shelf.ts";
 
 export const VIEW_TYPE = "epub-reader-view";
 
@@ -39,11 +41,15 @@ interface Target {
   fragment?: string;
   end?: boolean;
   search?: { query: string; ordinal: number };
+  place?: Place;        // from a link in a note
   silent?: boolean; // do not count this as the reader moving (used when restoring)
 }
 
 /** The part of Obsidian's phone bars the reader uses. Not in its documented API, so every use checks it is there. */
 interface PhoneBars { hideNavigation?(): void; restoreNavigation?(): void; }
+
+/** A chapter's window, with the part that colours text without changing the page (missing in old web views). */
+type FrameWindow = Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...r: Range[]) => unknown };
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
@@ -80,7 +86,6 @@ export class EpubView extends FileView {
   private zip: ZipReader | null = null;
   private book: EpubBook | null = null;
   private res: Resources | null = null;
-  private store: ProgressStore;
   private progress: ProgressFile | null = null;
   private bookKey = { id: "", title: "", author: "" };
   private weights: number[] = [];
@@ -120,6 +125,7 @@ export class EpubView extends FileView {
   private wanted: number | null = null;           // the newest place the slider asked for (0..1)
   private cols = 1;
   private pending: Target | null = null;
+  private menu: Menu | null = null;               // the right-click menu over the page
   private geo: PageGeometry = { hm: 0, gap: 0, col: 100, step: 100 };
   private overscroll = 0;
   private overscrollAt = 0;
@@ -164,7 +170,6 @@ export class EpubView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.progressFolder(), () => this.plugin.defaultProgressFolder());
   }
 
   getViewType() { return VIEW_TYPE; }
@@ -214,6 +219,7 @@ export class EpubView extends FileView {
     add("Contents", "list", () => this.openContents());
     add("Search in book", "search", () => this.openSearch());
     add("Reading settings", "a-large-small", () => this.openSettings());
+    add("Copy link to this page", "link", () => { this.copy(this.linkTo(this.placeNow())); new Notice("Link copied."); });
     const paged = this.s.mode === "page";
     add("Turn pages", "book-open", () => this.change({ mode: paged ? "scroll" : "page" })).setChecked(paged);
     const two = this.s.columns === 2;
@@ -364,7 +370,7 @@ export class EpubView extends FileView {
     this.weights = book.spine.map((s) => (book.fixedLayout || s.fixedLayout ? 1 : s.size));
     this.buildToc();
     this.buildSettingsPanel();
-    this.progress = await this.store.load(this.bookKey.id, this.bookKey.title);
+    this.progress = await this.plugin.places.load(this.bookKey.id);
     let index = 0;
     let fraction = 0;
     if (this.progress) {
@@ -375,6 +381,18 @@ export class EpubView extends FileView {
     this.root.focus();
     // On phones the bars show for a moment, then leave the whole page to the text. A tap in the middle brings them back.
     if (Platform.isMobile) this.barsTimer = window.setTimeout(() => { if (!this.root.querySelector(".er-panel.is-open")) this.hideBars(); }, 2500);
+  }
+
+  /** Another device read on in this book: go to where it stopped, unless the reader has moved here since. */
+  async follow() {
+    const book = this.book, had = this.progress;
+    if (!book || !this.doc || this.dirty || !this.root.isShown()) return;
+    const p = await this.plugin.places.load(this.bookKey.id);
+    if (!p || p.updated <= (had?.updated ?? 0) || this.book !== book || this.dirty || this.progress !== had) return;
+    this.progress = p;
+    if (had && p.position.spine === had.position.spine && p.position.fraction === had.position.fraction) return;   // only its mark changed
+    this.lastSaved = "";
+    await this.openChapter(resolveSpineIndex(p.position, book.spine.map((s) => s.path)), { fraction: p.position.fraction, silent: true });
   }
 
   async onUnloadFile(_file: TFile) {
@@ -662,7 +680,11 @@ export class EpubView extends FileView {
     }
 
     // Where to put the reader
-    if (target.fragment) {
+    const linked = target.place?.from === undefined ? null : rangeOf(doc, target.place);
+    if (linked) {
+      if (target.place?.to !== undefined) this.showLinked(linked);
+      this.scrollToTarget(linked, true);
+    } else if (target.fragment) {
       const t = doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0];
       if (t) this.scrollToTarget(t); else this.setFraction(0);
     } else if (target.end) this.setFraction(1);
@@ -846,8 +868,11 @@ export class EpubView extends FileView {
     if (this.paged) {
       const r = ("getClientRects" in t ? t.getClientRects()[0] : null) ?? t.getBoundingClientRect();
       this.goPage(this.pageOf(r), true);
+    } else if ("startContainer" in t && !this.vertical) {
+      const top = (t.getClientRects()[0] ?? t.getBoundingClientRect()).top;   // its own line: a paragraph can be longer than the screen
+      el.scrollTop += top - (center ? el.clientHeight * 0.3 : 0);
     } else {
-      const e = t instanceof Range ? t.startContainer.parentElement : t;
+      const e = "startContainer" in t ? t.startContainer.parentElement : t;
       e?.scrollIntoView({ block: center ? "center" : "start", inline: "start" });
     }
   }
@@ -1022,7 +1047,7 @@ export class EpubView extends FileView {
     this.saveTimer = window.setTimeout(() => void this.flushSave(), 1500);
   }
 
-  private async flushSave() {
+  async flushSave() {
     if (this.saveTimer) { window.clearTimeout(this.saveTimer); this.saveTimer = null; }
     const book = this.book;
     if (!book || !this.dirty || !this.file) return;
@@ -1040,7 +1065,7 @@ export class EpubView extends FileView {
       Date.now(),
     );
     this.progress = p;
-    try { await this.store.save(p); for (const l of this.plugin.libraries) l.redrawSoon(); } catch (e) { console.error("EPUB File Reader: could not save the reading place", e); }
+    try { const saved = await this.plugin.places.save(p); if (this.progress === p) this.progress = saved; for (const l of this.plugin.libraries) l.redrawSoon(); } catch (e) { console.error("EPUB File Reader: could not save the reading place", e); }
   }
 
   // ------------------------------------------------------------------ events inside the chapter
@@ -1055,6 +1080,9 @@ export class EpubView extends FileView {
       this.hideBars();
     }, { capture: true });
     doc.addEventListener("click", (e) => this.onFrameClick(e));
+    doc.addEventListener("mousedown", () => { this.menu?.hide(); this.menu = null; });
+    doc.addEventListener("contextmenu", (e) => this.onFrameMenu(e));
+    doc.addEventListener("copy", (e) => this.onCopy(e));
     doc.addEventListener("keydown", (e) => this.onKey(e));
     doc.addEventListener("scroll", () => {
       if (this.settling || this.paged) return;
@@ -1143,6 +1171,7 @@ export class EpubView extends FileView {
   private onFrameClick(e: MouseEvent) {
     const doc = this.doc;
     if (!doc || !this.book) return;
+    this.highlights()?.delete("er-link");
     const target = e.target as Element;
     if (this.popup && !target.closest("a")) { this.hidePopups(); return; }
     if (this.closePanels()) return;
@@ -1165,7 +1194,69 @@ export class EpubView extends FileView {
     }
   }
 
-  // ------------------------------------------------------------------ links and footnotes
+  // ------------------------------------------------------------------ links from and to notes
+
+  /** Obsidian opened a link such as [[Book.epub#section=4&selection=120,180]]. The saved place stays until the reader reads on from here,
+   *  and the Back arrow returns to it. */
+  setEphemeralState(state: unknown) {
+    super.setEphemeralState(state);
+    const subpath = (state as { subpath?: unknown } | null)?.subpath, place = this.book && typeof subpath === "string" ? findPlace(this.book, subpath) : null;
+    if (!place) return;
+    this.pushHistory();
+    void this.openChapter(place.section, { place, fragment: place.fragment, silent: true });
+  }
+
+  private highlights() { return (this.doc?.defaultView as FrameWindow | null)?.CSS?.highlights; }
+
+  /** Colour the text a link points at, until the next click. */
+  private showLinked(range: Range) {
+    const win = this.doc?.defaultView as FrameWindow | null;
+    if (win?.Highlight) this.highlights()?.set("er-link", new win.Highlight(range));
+  }
+
+  private linkTo(place: Place): string {
+    const chapter = chapterTitle(this.book!, place.section) || this.headings.get(place.section) || `${Math.round(this.percentNow() * 100)}%`;
+    return this.app.fileManager.generateMarkdownLink(this.file!, "", placeLink(place), linkText(shortTitle(this.bookKey.title), chapter));
+  }
+
+  /** The words at the top of the screen. */
+  private placeNow(): Place {
+    const hold = this.holdPlace();
+    return { section: this.index, from: hold && !hold.atStart ? lettersOf(hold.doc, hold.word).from : undefined };
+  }
+
+  private selected(): { text: string; link: string } | null {
+    const doc = this.doc, sel = doc?.getSelection();
+    if (!doc || !this.book || !sel?.rangeCount || !sel.toString().trim()) return null;
+    return { text: sel.toString(), link: this.linkTo({ section: this.index, ...lettersOf(doc, sel.getRangeAt(0)) }) };
+  }
+
+  private copy(text: string) { void navigator.clipboard.writeText(text); }
+
+  /** Right-click: the same choices as in a PDF. */
+  private onFrameMenu(e: MouseEvent) {
+    if (Platform.isMobile || !this.book || !this.frame) return;   // phones show their own menu over selected text: see onCopy
+    e.preventDefault();
+    const menu = (this.menu = new Menu()), picked = this.selected();
+    const add = (title: string, icon: string, text: string) => menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(() => this.copy(text)));
+    if (picked) {
+      add("Copy", "copy", picked.text);
+      add("Copy as quote", "quote", asQuote(picked.text, picked.link));
+      add("Copy link to selection", "link", picked.link);
+    } else add("Copy link to this page", "link", this.linkTo(this.placeNow()));
+    const box = this.frame.getBoundingClientRect(), scale = box.width / this.frame.clientWidth;
+    menu.showAtPosition({ x: box.x + e.clientX * scale, y: box.y + e.clientY * scale });
+  }
+
+  /** Phones: copied text comes as a quote with its link, as Obsidian does for PDFs. */
+  private onCopy(e: ClipboardEvent) {
+    const picked = Platform.isMobile ? this.selected() : null;
+    if (!picked || !e.clipboardData) return;
+    e.clipboardData.setData("text/plain", asQuote(picked.text, picked.link));
+    e.preventDefault();
+  }
+
+  // ------------------------------------------------------------------ links and footnotes in the book
 
   private onLink(e: MouseEvent, a: Element) {
     const href = a.getAttribute("href") ?? a.getAttribute("xlink:href");
@@ -1216,7 +1307,7 @@ export class EpubView extends FileView {
     this.hidePopups();
     const pop = this.stage.createDiv({ cls: "er-popup" });
     const body = pop.createDiv({ cls: "er-popup-body" });
-    body.append(this.cleanNote(el));
+    body.append(plainCopy(el));
     const foot = pop.createDiv({ cls: "er-popup-foot" });
     foot.createEl("button", { text: "Go to note" }).onclick = () => { this.hidePopups(); this.navigateTo(path, fragment); };
     foot.createEl("button", { text: "Close" }).onclick = () => this.hidePopups();
@@ -1230,26 +1321,6 @@ export class EpubView extends FileView {
       const top = below + pop.offsetHeight > stageBox.height - 8 ? Math.max(8, r.top + frameBox.top - stageBox.top - pop.offsetHeight - 8) : below;
       pop.style.left = `${left}px`; pop.style.top = `${top}px`;
     }
-  }
-
-  /** A safe copy of a note: only simple text formatting, no links or ids. */
-  private cleanNote(src: Element): DocumentFragment {
-    const keep = new Set(["P", "EM", "I", "B", "STRONG", "SUP", "SUB", "BR", "UL", "OL", "LI", "BLOCKQUOTE", "CITE", "Q", "SMALL", "CODE"]);
-    const out = createFragment();
-    const walk = (from: Node, into: Node) => {
-      from.childNodes.forEach((n) => {
-        if (n.nodeType === Node.TEXT_NODE) { into.appendChild(document.createTextNode(n.textContent ?? "")); return; }
-        if (n.nodeType !== Node.ELEMENT_NODE) return;
-        const e = n as Element;
-        const type = `${e.getAttribute("epub:type") ?? ""} ${e.getAttribute("role") ?? ""}`;
-        if (/backlink/.test(type) || /^(SCRIPT|STYLE)$/.test(e.tagName)) return;
-        if (e.tagName === "A" && /^[↩↑⏎^]+$/.test((e.textContent ?? "").trim())) return;
-        if (keep.has(e.tagName)) { const c = createEl(e.tagName.toLowerCase() as keyof HTMLElementTagNameMap); into.appendChild(c); walk(e, c); }
-        else walk(e, into);
-      });
-    };
-    walk(src, out);
-    return out;
   }
 
   private navigateTo(path: string, fragment: string) {
@@ -1445,13 +1516,12 @@ export class EpubView extends FileView {
   private highlightSearch(active: number) {
     const doc = this.doc;
     if (!doc) return;
-    const win = doc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...r: Range[]) => unknown }) | null;
-    const reg = win?.CSS?.highlights;
+    const win = doc.defaultView as FrameWindow | null, reg = this.highlights();
     reg?.delete("er-search"); reg?.delete("er-search-active");
     if (!this.query) return;
     const { text, runs } = collectText(doc.body);
     const matches = findMatches(text, this.query);
-    const ranges = matches.map((m) => this.rangeFor(doc, runs, m)).filter((r): r is Range => !!r);
+    const ranges = matches.map((m) => rangeAt(doc, runs, m.index, m.index + m.length)).filter((r): r is Range => !!r);
     if (reg && win?.Highlight) {
       reg.set("er-search", new win.Highlight(...ranges));
       if (active >= 0 && ranges[active]) reg.set("er-search-active", new win.Highlight(ranges[active]));
@@ -1461,26 +1531,6 @@ export class EpubView extends FileView {
       if (!reg) { const s = doc.getSelection(); s?.removeAllRanges(); s?.addRange(r); }
       this.scrollToTarget(r, true);
     }
-  }
-
-  private rangeFor(doc: Document, runs: { node: Text; start: number }[], m: Match): Range | null {
-    const find = (pos: number, atEnd: boolean) => {
-      let lo = 0, hi = runs.length - 1, ans = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        const r = runs[mid];
-        if (atEnd ? r.start < pos : r.start <= pos) { ans = mid; lo = mid + 1; } else hi = mid - 1;
-      }
-      return ans < 0 ? null : { node: runs[ans].node, offset: pos - runs[ans].start };
-    };
-    const a = find(m.index, false), b = find(m.index + m.length, true);
-    if (!a || !b) return null;
-    try {
-      const r = doc.createRange();
-      r.setStart(a.node, Math.min(a.offset, a.node.length));
-      r.setEnd(b.node, Math.min(b.offset, b.node.length));
-      return r;
-    } catch { return null; }
   }
 
   // ------------------------------------------------------------------ settings panel

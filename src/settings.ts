@@ -15,7 +15,7 @@ export interface ReaderSettings {
   lineHeight: number;    // 1.0..2.4
   margin: number;        // percent of the width, each side: 0..40
   dashboard: string;      // the note with the book dashboard, for "Add to book dashboard"
-  progressFolder: string; // a vault folder for the per-book progress files; empty = inside the plugin's folder
+  progressFolder: string; // up to 0.5.0 a folder for reading places could be chosen: the places in it still count
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {

@@ -124,9 +124,7 @@ export class LibraryBlock extends MarkdownRenderChild {
   onload() {
     const { vault } = this.plugin.app;
     void this.plugin.useDashboard(this.notePath);
-    // A place saved on another device arrives as a changed .json file.
-    const changed = (f: { path: string }) => { if (f instanceof TFolder || /\.(epub|pdf|md)$/i.test(f.path) || f.path.startsWith(`${this.plugin.progressFolder()}/`)) this.redrawSoon(); };
-    this.registerEvent(vault.on("modify", (f) => { if (f.path.startsWith(`${this.plugin.progressFolder()}/`)) this.redrawSoon(); }));
+    const changed = (f: { path: string }) => { if (f instanceof TFolder || /\.(epub|pdf|md)$/i.test(f.path)) this.redrawSoon(); };
     this.registerEvent(vault.on("create", changed));
     this.registerEvent(vault.on("delete", changed));
     this.registerEvent(vault.on("rename", changed));

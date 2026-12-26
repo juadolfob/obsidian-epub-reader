@@ -8,6 +8,8 @@ import { isExternal, isFontPath, mimeFromPath, resolveHref } from "./paths.ts";
 import { findImports, modernizeCss, rewriteUrls } from "./css.ts";
 import { decodeText } from "./text.ts";
 import { deobfuscateFont } from "./fonts.ts";
+import { indexOfLetter, lettersBefore } from "./passage.ts";
+import type { Place } from "./passage.ts";
 
 /** Blob URLs for things inside the book. Fonts live as long as the book; the rest are freed when the chapter changes. */
 export class Resources {
@@ -178,7 +180,7 @@ export function collectText(body: Element): { text: string; runs: TextRun[] } {
   const w = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
       const p = n.parentElement;
-      if (!p || p.closest("script,style")) return NodeFilter.FILTER_REJECT;
+      if (!p || p.closest("script,style,iframe,object,embed,applet")) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -187,4 +189,83 @@ export function collectText(body: Element): { text: string; runs: TextRun[] } {
     text += (n as Text).data;
   }
   return { text, runs };
+}
+
+/** The stretch of text from `start` to `end`, as counted by collectText. */
+export function rangeAt(doc: Document, runs: TextRun[], start: number, end: number): Range | null {
+  const find = (pos: number, atEnd: boolean) => {
+    let lo = 0, hi = runs.length - 1, ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = runs[mid];
+      if (atEnd ? r.start < pos : r.start <= pos) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans < 0 ? null : { node: runs[ans].node, offset: pos - runs[ans].start };
+  };
+  const a = find(start, false), b = find(end, true);
+  if (!a || !b) return null;
+  try {
+    const r = doc.createRange();
+    r.setStart(a.node, Math.min(a.offset, a.node.length));
+    r.setEnd(b.node, Math.min(b.offset, b.node.length));
+    return r;
+  } catch { return null; }
+}
+
+/** The text a link points at. Without an end, everything from there on. */
+export function rangeOf(doc: Document, place: Place & { fragment?: string }): Range | null {
+  const { text, runs } = collectText(doc.body);
+  if (place.from !== undefined) {
+    const start = indexOfLetter(text, place.from);
+    return start >= text.length ? null : rangeAt(doc, runs, start, place.to === undefined ? text.length : indexOfLetter(text, Math.max(place.from, place.to - 1)) + 1);
+  }
+  const range = doc.createRange(), first = place.fragment ? doc.getElementById(place.fragment) ?? doc.getElementsByName(place.fragment)[0] : null;
+  range.selectNodeContents(doc.body);
+  if (first) range.setStartBefore(first);
+  return range;
+}
+
+/** The reverse: which letters of the section a piece of it covers. */
+export function lettersOf(doc: Document, range: Range): { from: number; to: number } {
+  const { text, runs } = collectText(doc.body);
+  const letters = (node: Node, offset: number) => {
+    const edge = doc.createRange();
+    edge.setStart(node, offset);
+    for (const r of runs) {
+      if (r.node === node) return lettersBefore(text, r.start + offset);
+      if (edge.comparePoint(r.node, 0) >= 0) return lettersBefore(text, r.start);
+    }
+    return lettersBefore(text, text.length);
+  };
+  return { from: letters(range.startContainer, range.startOffset), to: letters(range.endContainer, range.endOffset) };
+}
+
+const KEEP = new Set(["P", "EM", "I", "B", "STRONG", "SUP", "SUB", "BR", "UL", "OL", "LI", "BLOCKQUOTE", "CITE", "Q", "SMALL", "CODE"]);
+const BLOCKS = "address,article,aside,blockquote,dd,div,dl,dt,figure,figcaption,h1,h2,h3,h4,h5,h6,hr,li,ol,p,pre,section,table,tr,ul";
+
+/** A safe copy of a piece of the book for Obsidian's own page: only simple text formatting, no links or ids. With `blocks`,
+ *  headings and other blocks become paragraphs instead of running on. */
+export function plainCopy(src: Node, blocks = false): DocumentFragment {
+  const out = createFragment();
+  const walk = (from: Node, into: Node) => {
+    from.childNodes.forEach((n) => {
+      if (n.nodeType === Node.TEXT_NODE) { into.appendChild(document.createTextNode(n.textContent ?? "")); return; }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      const e = n as Element, tag = e.tagName.toUpperCase();
+      const type = `${e.getAttribute("epub:type") ?? ""} ${e.getAttribute("role") ?? ""}`;
+      if (/backlink/.test(type) || /^(SCRIPT|STYLE)$/.test(tag)) return;
+      if (tag === "A" && /^[↩↑⏎^]+$/.test((e.textContent ?? "").trim())) return;
+      if (blocks && !KEEP.has(tag) && e.matches(BLOCKS) && !e.querySelector(BLOCKS)) {
+        if (!e.textContent?.trim()) return;
+        const p = createEl("p");
+        into.appendChild(p);
+        walk(e, /^H[1-6]$/.test(tag) ? p.appendChild(createEl("strong")) : p);
+        return;
+      }
+      if (KEEP.has(tag)) { const c = createEl(tag.toLowerCase() as keyof HTMLElementTagNameMap); into.appendChild(c); walk(e, c); }
+      else walk(e, into);
+    });
+  };
+  walk(src, out);
+  return out;
 }

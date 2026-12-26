@@ -17,11 +17,13 @@ Click an `.epub` file in the file list. That is all.
 - **On a phone:** the page has the whole screen while you read. Tap the middle for the bars, and again to go on.
   Contents, search and settings are in the three-dot menu. This follows Obsidian's **Full screen** setting
   (Settings, Interface); with it off, only the reader's own bar hides.
-- **Your place** is remembered per book, in a small file in the plugin's own folder
-  (`.obsidian/plugins/epub-reader/progress/`), so it travels with a vault you sync by Git or a file sync. Uninstalling the
-  plugin deletes it, and Obsidian Sync does not carry it: in either case, set a vault folder in the settings (with
-  Obsidian Sync, also turn on **Sync all other types**).
+- **Your place** is remembered per book and shared between your devices through one small file in the vault's config folder
+  (`.obsidian/epub-reader-progress.json`). There is nothing to set up: Git and file syncs carry it, and so does Obsidian
+  Sync while **Core plugin settings** is on in its settings. A book that is open on another device moves along.
   See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
+- **Quotes and links:** select text and right-click for **Copy as quote** or **Copy link to selection**; on a phone, just copy.
+  The link opens the book at those words, and `![[Book.epub#...]]` shows them in the note. **Copy link to this page** (three-dot
+  menu) makes a bookmark, and `[[Book.epub#Chapter 3]]` opens a chapter by its title.
 - **Book dashboard:** an `epub-library` code block in a note shows your books with covers and progress. List folders and
   files in it, one on each line, or use **Add to book dashboard** in the menu of a file or folder. An empty block shows the
   note's own folder. A folder brings its EPUBs and PDFs; other files, such as notes, are listed one by one. Every PDF opens on the
@@ -36,14 +38,14 @@ Everything the book's HTML and CSS can say: bold, italics, small caps, colours, 
 tables, images, SVG, MathML, ruby, embedded fonts (including the scrambled fonts many books use), right-to-left
 and vertical writing, and fixed-layout books page by page. EPUB 2 and 3, contents from the nav file or the NCX.
 
-Not in this version: audio and video, bookmarks, highlights and notes, a library view. DRM-protected books cannot be
+Not in this version: audio and video, and highlights that stay on the page. DRM-protected books cannot be
 opened and show a message saying so.
 
 ## Safe by design
 
 Each chapter is shown in a sandboxed frame with scripts switched off and a content policy that only allows pictures,
 fonts and styles that come from the book itself. Nothing is fetched from the internet. The plugin makes no network
-requests, uses no Node or Electron APIs (it runs on Android), and writes only the reading-place files.
+requests, uses no Node or Electron APIs (it runs on Android), and writes only its own files: reading places, covers and settings.
 
 ## Install
 

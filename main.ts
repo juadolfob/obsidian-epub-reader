@@ -1,18 +1,30 @@
 import { Notice, Platform, Plugin, PluginSettingTab, Setting, TFile, TFolder } from "obsidian";
-import type { SettingDefinitionItem } from "obsidian";
+import type { EventRef, SettingDefinitionItem } from "obsidian";
 import { EpubView, VIEW_TYPE } from "./src/view.ts";
 import { CardStore, LibraryBlock } from "./src/library.ts";
 import { ProgressStore } from "./src/progress-store.ts";
 import { Tracker } from "./src/track.ts";
+import { BookCache, registerEmbeds } from "./src/embed.ts";
 import { addToBlock, fileId, listedIn, renameInBlocks } from "./src/shelf.ts";
-import { cleanSettings, DEFAULT_SETTINGS, loadSettings } from "./src/settings.ts";
+import { cleanSettings, DEFAULT_SETTINGS, loadSettings, OLD_PROGRESS_FOLDERS } from "./src/settings.ts";
 import type { ReaderSettings } from "./src/settings.ts";
+
+/** Reading places for all devices. Directly in the config folder: Obsidian Sync skips the folders in there. */
+const SHARED_FILE = "epub-reader-progress.json";
+const SHARE_AFTER = 20_000;   // the shared file is sent whole each time, so not for every page
 
 export default class EpubReaderPlugin extends Plugin {
   settings: ReaderSettings = DEFAULT_SETTINGS;
   readonly cards = new CardStore(this);
+  readonly books = new BookCache(this);
   readonly openGroups = new Set<string>(["Reading now"]);   // the dashboard groups that are unfolded
-  readonly places = new ProgressStore(this.app.vault.adapter, () => this.progressFolder(), () => this.defaultProgressFolder());
+  readonly places = new ProgressStore(this.app.vault.adapter, () => ({
+    shared: `${this.app.vault.configDir}/${SHARED_FILE}`,
+    own: `${this.ownFolder()}/progress`,
+    old: [this.settings.progressFolder, ...OLD_PROGRESS_FOLDERS].filter(Boolean),
+  }), () => this.shareSoon());
+  private readonly tracker = new Tracker(this);
+  private shareTimer: number | null = null;
   listed: string[] = [];   // what the dashboard lists: of the notes, only those keep a place
   private noteEdits: Promise<unknown> = Promise.resolve();
   readonly libraries = new Set<LibraryBlock>();   // the book dashboards on screen
@@ -30,6 +42,7 @@ export default class EpubReaderPlugin extends Plugin {
       console.error("EPUB File Reader: could not register .epub", e);
     }
 
+    registerEmbeds(this);
     this.registerMarkdownCodeBlockProcessor("epub-library", (source, el, ctx) => { ctx.addChild(new LibraryBlock(el, this, source, ctx)); });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!(file instanceof TFolder) && !(file instanceof TFile && /^(epub|pdf|md)$/i.test(file.extension))) return;
@@ -39,13 +52,19 @@ export default class EpubReaderPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, old) => {
       this.followRename(old, file.path);
       if (file instanceof TFile && /^md$/i.test(file.extension)) {
-        const title = old.split("/").pop()?.replace(/\.[^.]*$/, "") ?? "";
-        void this.places.refile({ id: fileId(old), title }, { id: fileId(file.path), title: file.basename, author: "", path: file.path });
+        void this.places.refile(fileId(old), { id: fileId(file.path), title: file.basename, author: "", path: file.path });
       }
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => { if (file.path === this.settings.dashboard) void this.readList(); }));
-    this.app.workspace.onLayoutReady(() => void this.readList());
-    new Tracker(this).start();
+    this.app.workspace.onLayoutReady(() => { void this.readList(); void this.places.all(); });
+    this.tracker.start();
+
+    // "raw" tells about files in the config folder too. Not in the documented API; without it, places from another device
+    // show up when a book or the dashboard is opened.
+    const vault = this.app.vault as unknown as { on(name: "raw", fn: (path: string) => void): EventRef };
+    this.registerEvent(vault.on("raw", (path) => { if (path === `${this.app.vault.configDir}/${SHARED_FILE}`) void this.placesChanged(); }));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => { if (leaf?.view instanceof EpubView) void leaf.view.follow(); }));
+    this.registerDomEvent(document, "visibilitychange", () => { if (document.hidden) void this.leave(); });
     this.addCommand({
       id: "insert-library",
       name: "Insert book dashboard",
@@ -116,38 +135,52 @@ export default class EpubReaderPlugin extends Plugin {
     void this.editDashboard((text) => renameInBlocks(text, from, to));
   }
 
-  /** Where places are saved unless a vault folder is chosen: next to the plugin, out of sight. */
-  defaultProgressFolder(): string { return `${this.ownFolder()}/progress`; }
+  onunload() { void this.shareNow(); }
+
+  private shareSoon() { this.shareTimer ??= window.setTimeout(() => void this.shareNow(), SHARE_AFTER); }
+
+  private async shareNow() {
+    if (this.shareTimer !== null) window.clearTimeout(this.shareTimer);
+    this.shareTimer = null;
+    try { await this.places.share(); } catch (e) { console.error("EPUB File Reader: could not share the reading places", e); }
+  }
+
+  /** The app goes to the background, where a phone may stop it: save and share now. */
+  private async leave() {
+    for (const v of this.readers()) await v.flushSave();
+    if (this.shareTimer !== null) await this.shareNow();
+  }
+
+  /** The shared file was written, here or by a sync: show what is new. */
+  private async placesChanged() {
+    await this.places.all();
+    for (const l of this.libraries) l.redrawSoon();
+    for (const v of this.readers()) void v.follow();
+    this.tracker.follow();
+  }
+
+  /** The open books. A tab that has not been opened yet (a deferred view) has no reader. */
+  private readers(): EpubView[] {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof EpubView);
+  }
 
   /** Small covers for the book dashboard. They can be deleted: they are made again. */
   coverFolder(): string { return `${this.ownFolder()}/covers`; }
 
   private ownFolder(): string { return this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`; }
 
-  progressFolder(): string {
-    return this.settings.progressFolder || this.defaultProgressFolder();
-  }
-
   async updateSettings(patch: Partial<ReaderSettings>) {
     this.settings = cleanSettings({ ...this.settings, ...patch });
     await this.saveData(this.settings);
-    // A tab that has not been opened yet (a deferred view) has no reader to update.
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) if (leaf.view instanceof EpubView) leaf.view.onSettingsChanged();
+    for (const v of this.readers()) v.onSettingsChanged();
   }
 }
 
-const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. Leave empty to keep it in the plugin's own folder, which is deleted if you uninstall the plugin. To keep your places, or to sync them with Obsidian Sync, enter a folder in your vault, the same one on every device. Places you already have are copied there.";
 const RESET_DESC = "Back to the default theme, text size, font, spacing and margins.";
 
 class EpubReaderSettingTab extends PluginSettingTab {
   constructor(private plugin: EpubReaderPlugin) {
     super(plugin.app, plugin);
-  }
-
-  // Not while the folder is being typed: that would make a folder for every letter.
-  hide() {
-    super.hide();
-    void this.plugin.places.all().then(() => { for (const l of this.plugin.libraries) l.redrawSoon(); });
   }
 
   private async reset() {
@@ -159,7 +192,6 @@ class EpubReaderSettingTab extends PluginSettingTab {
   // Obsidian 1.13 and later: declarative settings, so they show up in the settings search.
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
-      { name: "Reading place folder", desc: FOLDER_DESC, control: { type: "text", key: "progressFolder", placeholder: this.plugin.defaultProgressFolder() } },
       {
         name: "Reset reading settings",
         desc: RESET_DESC,
@@ -168,20 +200,10 @@ class EpubReaderSettingTab extends PluginSettingTab {
     ];
   }
 
-  setControlValue(key: string, value: unknown): Promise<void> {
-    return this.plugin.updateSettings({ [key]: value });
-  }
-
   // Older Obsidian (before 1.13) draws the tab this way instead.
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new Setting(containerEl)
-      .setName("Reading place folder")
-      .setDesc(FOLDER_DESC)
-      .addText((t) =>
-        t.setPlaceholder(this.plugin.defaultProgressFolder()).setValue(this.plugin.settings.progressFolder).onChange((v) => this.plugin.updateSettings({ progressFolder: v })),
-      );
     new Setting(containerEl)
       .setName("Reset reading settings")
       .setDesc(RESET_DESC)

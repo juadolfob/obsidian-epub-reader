@@ -44,11 +44,12 @@ function bookOf(view: View, file: TFile): ProgressFile["book"] | null {
   return pdf && print ? { id: pdfId(print, pdf.pagesCount), title: PDF_TITLE, author: "", path: file.path } : null;
 }
 
-interface Watch { view: View; path: string; ready: boolean; seen: string; saved: string; }
+interface Watch { view: View; path: string; ready: boolean; seen: string; saved: string; updated: number; }
 
 export class Tracker {
   private watched: Watch | null = null;   // the file in front; forgotten as soon as something else is
   private busy = false;
+  private news = false;                   // places came in from another device
 
   constructor(private plugin: EpubReaderPlugin) {}
 
@@ -57,6 +58,9 @@ export class Tracker {
     this.plugin.registerInterval(window.setInterval(look, 1000));
     this.plugin.registerEvent(this.plugin.app.workspace.on("file-open", look));
   }
+
+  /** Another device read on: if it was in the file in front, go along. */
+  follow() { this.news = true; }
 
   private async look() {
     if (this.busy) return;
@@ -78,18 +82,24 @@ export class Tracker {
     if (!place || !book) return;
     const key = `${place.spine}:${place.fraction.toFixed(4)}`;
     let w = this.watched;
-    if (!w || w.view !== view || w.path !== file.path) w = this.watched = { view, path: file.path, ready: false, seen: key, saved: key };
+    if (!w || w.view !== view || w.path !== file.path) w = this.watched = { view, path: file.path, ready: false, seen: key, saved: key, updated: 0 };
     if (!w.ready) {
       w.ready = true;
-      const old = await this.plugin.places.load(book.id, book.title);
+      const old = await this.plugin.places.load(book.id);
+      w.updated = old?.updated ?? 0;
       // Only from the top: a link to a page or a heading has already gone where it should.
       if (old && old.percent > 0 && place.percent < 0.001) { goTo(view, old); w.seen = w.saved = "moved"; return; }
     }
     if (w.saved === "moved") { w.seen = w.saved = key; return; }       // where the jump landed
+    if (key === w.saved && this.news) {
+      this.news = false;
+      const p = await this.plugin.places.load(book.id);
+      if (p && p.updated > w.updated) { w.updated = p.updated; goTo(view, p); w.seen = w.saved = "moved"; return; }
+    }
     if (key === w.saved || key !== w.seen) { w.seen = key; return; }   // unchanged, or still moving
     w.saved = key;
     const { percent, ...position } = place;
-    await this.plugin.places.save(makeProgress(await this.plugin.places.load(book.id, book.title), book, position, percent, Date.now()));
+    w.updated = (await this.plugin.places.save(makeProgress(await this.plugin.places.load(book.id), book, position, percent, Date.now()))).updated;
     for (const l of this.plugin.libraries) l.redrawSoon();
   }
 }

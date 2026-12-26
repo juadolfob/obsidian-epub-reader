@@ -55,7 +55,7 @@ export function buildCss(s: ReaderSettings, env: StyleEnv): string {
 
   out.push(`html{background:${bg};color:${fg};color-scheme:${env.dark ? "dark" : "light"};-webkit-text-size-adjust:100%}`);
   out.push(`img,svg,video,canvas{max-width:100%}`);
-  out.push(`::highlight(er-search){background:#ffe066;color:#000}::highlight(er-search-active){background:#ff9f1c;color:#000}`);
+  out.push(`::highlight(er-search){background:#ffe066;color:#000}::highlight(er-search-active){background:#ff9f1c;color:#000}::highlight(er-link){background:#ffe066;color:#000}`);
 
   if (s.look === "reading") {
     out.push(`html{font-size:${(16 * s.fontSize) / 100}px;hyphens:auto}`);

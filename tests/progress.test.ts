@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bookId, locatePercent, makeProgress, newest, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, screenOf, serializeProgress } from "../src/progress.ts";
+import { bookId, locatePercent, makeProgress, locateScreen, overallPercent, pageForTop, pageView, parseProgress, progressFileName, resolveSpineIndex, screenOf, serializeProgress } from "../src/progress.ts";
 import { findMatches, snippet } from "../src/search.ts";
 import { findImports, modernizeCss, rewriteUrls } from "../src/css.ts";
 import { buildCss, countPages, pageGeometry } from "../src/style.ts";
@@ -28,14 +28,6 @@ test("progress: bad files are rejected", () => {
   assert.equal(p.position.spine, 0);
   assert.equal(p.position.fraction, 0);
   assert.equal(p.percent, 1);
-});
-
-test("progress: newest wins", () => {
-  const a = makeProgress(null, book, { spine: 0, href: "", fraction: 0 }, 0, 10);
-  const b = makeProgress(null, book, { spine: 1, href: "", fraction: 0 }, 0, 20);
-  assert.equal(newest(a, b), b);
-  assert.equal(newest(b, a), b);
-  assert.equal(newest(null, a), a);
 });
 
 test("progress: ids and file names are stable and safe", () => {

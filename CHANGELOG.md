@@ -2,6 +2,16 @@
 
 What changed in each release. Newest first.
 
+## 0.6.0 (2026-12-25)
+
+- Links to a spot in a book, the way Obsidian does it for PDFs. On a computer, select text and right-click: **Copy as quote** or **Copy link to selection**. On a phone, copied text comes as a quote with its link.
+- `[[Book.epub#...]]` opens the book at that spot and marks the words. Your reading place stays, and the Back arrow returns to it. A title from the contents works too: `[[Book.epub#Chapter 3]]`.
+- `![[Book.epub#...]]` shows the quoted text in the note, a chapter from its title on, or the book's cover. The preview when you hover over a link shows the same.
+- **Copy link to this page** in the three-dot menu makes a bookmark you can keep in any note.
+- Your place in every book is now shared between your devices with nothing to set up, through one small file, `.obsidian/epub-reader-progress.json`. Obsidian Sync carries it while **Core plugin settings** is on in its settings.
+- A book that is still open on one device moves to where you stopped on the other.
+- The **Reading place folder** setting is gone. The places in a folder you chose are kept. After updating on every device, you can delete that folder.
+
 ## 0.5.0 (2026-12-25)
 
 - Book dashboard: put an `epub-library` code block in any note to see your books with covers and how far you are, the ones you read last on top. The command **Insert book dashboard** adds the block.
