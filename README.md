@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/juadolfob/obsidian-epub-reader/HEAD/docs/icon.svg" alt="" width="88">
+
 # EPUB File Reader
 
 Read your EPUB books inside Obsidian, on your computer and on your phone. Your books, your place in them and your quotes all stay together in your vault.
