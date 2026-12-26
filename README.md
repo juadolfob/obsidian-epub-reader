@@ -21,7 +21,7 @@ Click an `.epub` file in the file list. That is all.
   (`.obsidian/epub-reader-progress.json`). There is nothing to set up: Git and file syncs carry it, and so does Obsidian
   Sync while **Core plugin settings** is on in its settings. A book that is open on another device moves along.
   See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
-- **Quotes and links:** select text and right-click for **Copy as quote** or **Copy link to selection**; on a phone, just copy.
+- **Quotes and links:** select text and right-click (on a phone: open the three-dot menu) for **Copy as quote** or **Copy link to selection**.
   The link opens the book at those words, and `![[Book.epub#...]]` shows them in the note. **Copy link to this page** (three-dot
   menu) makes a bookmark, and `[[Book.epub#Chapter 3]]` opens a chapter by its title.
 - **Book dashboard:** an `epub-library` code block in a note shows your books with covers and progress. List folders and

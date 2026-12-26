@@ -2,6 +2,10 @@
 
 What changed in each release. Newest first.
 
+## 0.6.1 (2026-12-25)
+
+- Phones: **Copy** gives plain text again. With text selected, **Copy as quote** and **Copy link to selection** are in the three-dot menu.
+
 ## 0.6.0 (2026-12-25)
 
 - Links to a spot in a book, the way Obsidian does it for PDFs. On a computer, select text and right-click: **Copy as quote** or **Copy link to selection**. On a phone, copied text comes as a quote with its link.

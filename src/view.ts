@@ -219,7 +219,7 @@ export class EpubView extends FileView {
     add("Contents", "list", () => this.openContents());
     add("Search in book", "search", () => this.openSearch());
     add("Reading settings", "a-large-small", () => this.openSettings());
-    add("Copy link to this page", "link", () => { this.copy(this.linkTo(this.placeNow())); new Notice("Link copied."); });
+    for (const c of this.copies()) add(c.title, c.icon, () => { this.copy(c.text); new Notice("Copied."); });
     const paged = this.s.mode === "page";
     add("Turn pages", "book-open", () => this.change({ mode: paged ? "scroll" : "page" })).setChecked(paged);
     const two = this.s.columns === 2;
@@ -1082,7 +1082,6 @@ export class EpubView extends FileView {
     doc.addEventListener("click", (e) => this.onFrameClick(e));
     doc.addEventListener("mousedown", () => { this.menu?.hide(); this.menu = null; });
     doc.addEventListener("contextmenu", (e) => this.onFrameMenu(e));
-    doc.addEventListener("copy", (e) => this.onCopy(e));
     doc.addEventListener("keydown", (e) => this.onKey(e));
     doc.addEventListener("scroll", () => {
       if (this.settling || this.paged) return;
@@ -1233,27 +1232,24 @@ export class EpubView extends FileView {
 
   private copy(text: string) { void navigator.clipboard.writeText(text); }
 
-  /** Right-click: the same choices as in a PDF. */
-  private onFrameMenu(e: MouseEvent) {
-    if (Platform.isMobile || !this.book || !this.frame) return;   // phones show their own menu over selected text: see onCopy
-    e.preventDefault();
-    const menu = (this.menu = new Menu()), picked = this.selected();
-    const add = (title: string, icon: string, text: string) => menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(() => this.copy(text)));
-    if (picked) {
-      add("Copy", "copy", picked.text);
-      add("Copy as quote", "quote", asQuote(picked.text, picked.link));
-      add("Copy link to selection", "link", picked.link);
-    } else add("Copy link to this page", "link", this.linkTo(this.placeNow()));
-    const box = this.frame.getBoundingClientRect(), scale = box.width / this.frame.clientWidth;
-    menu.showAtPosition({ x: box.x + e.clientX * scale, y: box.y + e.clientY * scale });
+  /** What can be copied for a note: the selected text, or this page. */
+  private copies(): { title: string; icon: string; text: string }[] {
+    const picked = this.selected();
+    return picked ? [
+      { title: "Copy as quote", icon: "quote", text: asQuote(picked.text, picked.link) },
+      { title: "Copy link to selection", icon: "link", text: picked.link },
+    ] : [{ title: "Copy link to this page", icon: "link", text: this.linkTo(this.placeNow()) }];
   }
 
-  /** Phones: copied text comes as a quote with its link, as Obsidian does for PDFs. */
-  private onCopy(e: ClipboardEvent) {
-    const picked = Platform.isMobile ? this.selected() : null;
-    if (!picked || !e.clipboardData) return;
-    e.clipboardData.setData("text/plain", asQuote(picked.text, picked.link));
+  /** Right-click: the same choices as in a PDF. Phones have their own bar over selected text; there these are in the three-dot menu. */
+  private onFrameMenu(e: MouseEvent) {
+    if (Platform.isMobile || !this.book || !this.frame) return;
     e.preventDefault();
+    const menu = (this.menu = new Menu()), plain = this.selected()?.text;
+    const copies = plain ? [{ title: "Copy", icon: "copy", text: plain }, ...this.copies()] : this.copies();
+    for (const c of copies) menu.addItem((i) => i.setTitle(c.title).setIcon(c.icon).onClick(() => this.copy(c.text)));
+    const box = this.frame.getBoundingClientRect(), scale = box.width / this.frame.clientWidth;
+    menu.showAtPosition({ x: box.x + e.clientX * scale, y: box.y + e.clientY * scale });
   }
 
   // ------------------------------------------------------------------ links and footnotes in the book
