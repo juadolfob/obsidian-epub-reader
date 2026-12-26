@@ -2,6 +2,10 @@
 
 What changed in each release. Newest first.
 
+## 0.7.1 (2026-12-26)
+
+- Small clean-ups from the plugin store review. Nothing changes for you.
+
 ## 0.7.0 (2026-12-26)
 
 - Phones: pages use the whole screen again. After the keyboard had been open, every page ended early, with a third of it empty.

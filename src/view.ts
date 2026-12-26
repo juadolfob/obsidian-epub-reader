@@ -868,7 +868,7 @@ export class EpubView extends FileView {
   }
 
   private scrollToTarget(t: Element | Range, center = false) {
-    const frame = this.frame!, el = this.doc!.documentElement;
+    const el = this.doc!.documentElement;
     if (this.paged) {
       const r = ("getClientRects" in t ? t.getClientRects()[0] : null) ?? t.getBoundingClientRect();
       this.goPage(this.pageOf(r), true);

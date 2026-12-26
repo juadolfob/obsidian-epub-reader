@@ -1,6 +1,6 @@
 // Remembers the place in every PDF, and in notes that are on the book dashboard, the way the reader does for EPUBs.
 
-import { MarkdownView, TFile } from "obsidian";
+import { FileView, MarkdownView, TFile } from "obsidian";
 import type { View } from "obsidian";
 import type EpubReaderPlugin from "../main.ts";
 import { makeProgress } from "./progress.ts";
@@ -67,7 +67,7 @@ export class Tracker {
     this.busy = true;
     try {
       const { workspace } = this.plugin.app, view = workspace.getMostRecentLeaf()?.view;
-      const file = (view as (View & { file?: TFile | null }) | undefined)?.file;
+      const file = view instanceof FileView ? view.file : null;
       if (view && file instanceof TFile && (view.getViewType() === "pdf" || (view instanceof MarkdownView && isListed(file.path, this.plugin.listed)))) await this.watch(view, file);
       else this.watched = null;
     } catch (e) {
