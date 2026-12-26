@@ -164,7 +164,7 @@ export class EpubView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: EpubReaderPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.progressFolder());
+    this.store = new ProgressStore(this.app.vault.adapter, () => this.plugin.progressFolder(), () => this.plugin.defaultProgressFolder());
   }
 
   getViewType() { return VIEW_TYPE; }
@@ -1040,7 +1040,7 @@ export class EpubView extends FileView {
       Date.now(),
     );
     this.progress = p;
-    try { await this.store.save(p); } catch (e) { console.error("EPUB File Reader: could not save the reading place", e); }
+    try { await this.store.save(p); for (const l of this.plugin.libraries) l.redrawSoon(); } catch (e) { console.error("EPUB File Reader: could not save the reading place", e); }
   }
 
   // ------------------------------------------------------------------ events inside the chapter

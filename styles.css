@@ -184,3 +184,21 @@
 .er-lightbox.is-zoomed { display: block; cursor: zoom-out; }
 .er-lightbox.is-zoomed img { max-width: none; max-height: none; }
 .er-lightbox-close { position: fixed; top: calc(12px + var(--er-safe-top)); right: 12px; z-index: 21; background: rgba(0,0,0,.6); color: #fff; min-width: 44px; min-height: 44px; }
+
+/* Book dashboard (an epub-library block in a note) */
+.er-lib-head { padding: 12px 0; cursor: pointer; font-size: var(--font-ui-large); font-weight: var(--font-semibold); color: var(--text-normal); }
+.er-lib-group { margin: 0 0 4px; }
+.er-lib-count { margin-left: 8px; font-size: var(--font-ui-smaller); font-weight: var(--font-normal); color: var(--text-faint); }
+.er-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 20px 16px; }
+.er-lib-grid.is-now { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+.er-lib-book { min-width: 0; cursor: pointer; line-height: 1.3; }
+.er-lib-cover { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-s); background: var(--background-secondary); box-shadow: var(--shadow-s); }
+.er-lib-cover img { display: block; width: 100%; height: 100%; max-width: none; margin: 0; object-fit: cover; border-radius: 0; cursor: pointer; }
+.er-lib-book:hover .er-lib-cover { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.er-lib-book:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 4px; border-radius: var(--radius-s); }
+.er-lib-stand { position: absolute; inset: 0; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; overflow: hidden; overflow-wrap: anywhere; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.er-lib-bar { height: 3px; margin-top: 8px; border-radius: 2px; background: linear-gradient(to right, var(--interactive-accent) var(--er-read, 0%), var(--background-modifier-border) var(--er-read, 0%)); }
+.er-lib-title { margin-top: 6px; max-height: 2.6em; overflow: hidden; font-size: var(--font-ui-small); font-weight: var(--font-medium); color: var(--text-normal); }
+.er-lib-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.er-lib-percent { font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.er-lib-empty { padding: 8px 0; color: var(--text-muted); }

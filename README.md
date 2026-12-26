@@ -22,6 +22,11 @@ Click an `.epub` file in the file list. That is all.
   plugin deletes it, and Obsidian Sync does not carry it: in either case, set a vault folder in the settings (with
   Obsidian Sync, also turn on **Sync all other types**).
   See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
+- **Book dashboard:** an `epub-library` code block in a note shows your books with covers and progress. List folders and
+  files in it, one on each line, or use **Add to book dashboard** in the menu of a file or folder. An empty block shows the
+  note's own folder. A folder brings its EPUBs and PDFs; other files, such as notes, are listed one by one. Every PDF opens on the
+  page where you left it, and so do notes on the list. `now: 8` sets
+  how many books are in "Reading now". Right-click a book (long-press on a phone) to mark it as reading, paused or finished.
 - **Read faster:** with the [Read Faster](https://github.com/juadolfob/obsidian-read-faster) plugin installed, a gauge button in the bottom bar
   starts a highlight that moves over the book at your speed and turns the pages. See [PACER.md](PACER.md).
 

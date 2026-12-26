@@ -74,6 +74,16 @@ async function text(src: EpubSource, path: string): Promise<string> {
   return decodeText(await src.read(path));
 }
 
+/** Many books do not say which picture is the cover, but show it on their first page. */
+async function firstPicture(src: EpubSource, first: SpineItem, manifest: Map<string, ManifestItem>): Promise<string | null> {
+  if (first.mediaType.startsWith("image/")) return first.path;
+  if (first.size > 100_000 || !src.has(first.path)) return null;
+  const m = /<(?:\w+:)?(?:img|image)\b[^>]*?\s(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']/i.exec(await text(src, first.path));
+  const path = m ? resolveHref(first.path, m[1]).path : "";
+  const picture = manifest.get(path)?.mediaType.startsWith("image/") || /\.(jpe?g|png|gif|webp|svg)$/i.test(path);
+  return picture && src.has(path) ? path : null;
+}
+
 async function readEncryption(src: EpubSource): Promise<Map<string, Obfuscation>> {
   const out = new Map<string, Obfuscation>();
   if (!src.has("META-INF/encryption.xml")) return out;
@@ -222,6 +232,7 @@ export async function loadEpub(src: EpubSource): Promise<EpubBook> {
     landmarks = landmarks.filter((l) => l.spineIndex >= 0);
   }
 
+  if (!coverPath && spine.length) coverPath = await firstPicture(src, spine[0], manifest);
   return { version, opfPath, meta, manifest, spine, toc, landmarks, coverPath, direction, fixedLayout: globalFixed, obfuscated };
 }
 

@@ -1,11 +1,21 @@
-import { Notice, Platform, Plugin, PluginSettingTab, Setting } from "obsidian";
+import { Notice, Platform, Plugin, PluginSettingTab, Setting, TFile, TFolder } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
 import { EpubView, VIEW_TYPE } from "./src/view.ts";
+import { CardStore, LibraryBlock } from "./src/library.ts";
+import { ProgressStore } from "./src/progress-store.ts";
+import { Tracker } from "./src/track.ts";
+import { addToBlock, fileId, listedIn, renameInBlocks } from "./src/shelf.ts";
 import { cleanSettings, DEFAULT_SETTINGS, loadSettings } from "./src/settings.ts";
 import type { ReaderSettings } from "./src/settings.ts";
 
 export default class EpubReaderPlugin extends Plugin {
   settings: ReaderSettings = DEFAULT_SETTINGS;
+  readonly cards = new CardStore(this);
+  readonly openGroups = new Set<string>(["Reading now"]);   // the dashboard groups that are unfolded
+  readonly places = new ProgressStore(this.app.vault.adapter, () => this.progressFolder(), () => this.defaultProgressFolder());
+  listed: string[] = [];   // what the dashboard lists: of the notes, only those keep a place
+  private noteEdits: Promise<unknown> = Promise.resolve();
+  readonly libraries = new Set<LibraryBlock>();   // the book dashboards on screen
 
   async onload() {
     // Phones read in pages by default; desktop scrolls. The saved choice wins.
@@ -19,6 +29,28 @@ export default class EpubReaderPlugin extends Plugin {
       new Notice("EPUB File Reader: another plugin already opens .epub files. Turn that one off to read books here.");
       console.error("EPUB File Reader: could not register .epub", e);
     }
+
+    this.registerMarkdownCodeBlockProcessor("epub-library", (source, el, ctx) => { ctx.addChild(new LibraryBlock(el, this, source, ctx)); });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFolder) && !(file instanceof TFile && /^(epub|pdf|md)$/i.test(file.extension))) return;
+      if (!this.settings.dashboard || file.path === this.settings.dashboard) return;
+      menu.addItem((i) => i.setTitle("Add to book dashboard").setIcon("library").onClick(() => void this.addToDashboard(file.path)));
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => {
+      this.followRename(old, file.path);
+      if (file instanceof TFile && /^md$/i.test(file.extension)) {
+        const title = old.split("/").pop()?.replace(/\.[^.]*$/, "") ?? "";
+        void this.places.refile({ id: fileId(old), title }, { id: fileId(file.path), title: file.basename, author: "", path: file.path });
+      }
+    }));
+    this.registerEvent(this.app.vault.on("modify", (file) => { if (file.path === this.settings.dashboard) void this.readList(); }));
+    this.app.workspace.onLayoutReady(() => void this.readList());
+    new Tracker(this).start();
+    this.addCommand({
+      id: "insert-library",
+      name: "Insert book dashboard",
+      editorCallback: (editor) => editor.replaceSelection("```epub-library\n```\n"),
+    });
 
     this.addCommand({
       id: "check",
@@ -45,10 +77,52 @@ export default class EpubReaderPlugin extends Plugin {
     this.addSettingTab(new EpubReaderSettingTab(this));
   }
 
-  /** Where places are saved unless a vault folder is chosen: next to the plugin, out of sight. */
-  defaultProgressFolder(): string {
-    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/progress`;
+  /** The dashboard on screen is the one "Add to book dashboard" writes to. */
+  async useDashboard(path: string) {
+    if (this.settings.dashboard === path) return;
+    this.settings.dashboard = path;
+    await this.saveData(this.settings);
+    await this.readList();
   }
+
+  private async readList() {
+    const note = this.app.vault.getAbstractFileByPath(this.settings.dashboard);
+    this.listed = note instanceof TFile ? listedIn(await this.app.vault.read(note), note.parent?.isRoot() ? "" : note.parent?.path ?? "") : [];
+  }
+
+  private editDashboard(change: (note: string, folder: string) => string): Promise<boolean> {
+    const job = this.noteEdits.then(async () => {
+      const note = this.app.vault.getAbstractFileByPath(this.settings.dashboard);
+      if (!(note instanceof TFile)) return false;
+      const folder = note.parent?.isRoot() ? "" : note.parent?.path ?? "";
+      const text = await this.app.vault.read(note), next = change(text, folder);
+      if (next !== text) await this.app.vault.process(note, (now) => change(now, folder));
+      return next !== text;
+    });
+    this.noteEdits = job.catch(() => undefined);
+    return job;
+  }
+
+  private async addToDashboard(path: string) {
+    if (!(this.app.vault.getAbstractFileByPath(this.settings.dashboard) instanceof TFile)) { new Notice("Open the note with your book dashboard once, then try again."); return; }
+    const added = await this.editDashboard((note, folder) => addToBlock(note, path, folder));
+    new Notice(added ? "Added to your book dashboard." : "It is already on your book dashboard.");
+  }
+
+  private followRename(from: string, to: string) {
+    const note = this.settings.dashboard;
+    if (!note) return;
+    if (note === from || note.startsWith(`${from}/`)) void this.useDashboard(to + note.slice(from.length));
+    void this.editDashboard((text) => renameInBlocks(text, from, to));
+  }
+
+  /** Where places are saved unless a vault folder is chosen: next to the plugin, out of sight. */
+  defaultProgressFolder(): string { return `${this.ownFolder()}/progress`; }
+
+  /** Small covers for the book dashboard. They can be deleted: they are made again. */
+  coverFolder(): string { return `${this.ownFolder()}/covers`; }
+
+  private ownFolder(): string { return this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`; }
 
   progressFolder(): string {
     return this.settings.progressFolder || this.defaultProgressFolder();
@@ -62,7 +136,7 @@ export default class EpubReaderPlugin extends Plugin {
   }
 }
 
-const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. Leave empty to keep it in the plugin's own folder, which is deleted if you uninstall the plugin. To keep your places, or to sync them with Obsidian Sync, enter a folder in your vault.";
+const FOLDER_DESC = "Where the small file that remembers your place in each book is kept. Leave empty to keep it in the plugin's own folder, which is deleted if you uninstall the plugin. To keep your places, or to sync them with Obsidian Sync, enter a folder in your vault, the same one on every device. Places you already have are copied there.";
 const RESET_DESC = "Back to the default theme, text size, font, spacing and margins.";
 
 class EpubReaderSettingTab extends PluginSettingTab {
@@ -70,9 +144,15 @@ class EpubReaderSettingTab extends PluginSettingTab {
     super(plugin.app, plugin);
   }
 
+  // Not while the folder is being typed: that would make a folder for every letter.
+  hide() {
+    super.hide();
+    void this.plugin.places.all().then(() => { for (const l of this.plugin.libraries) l.redrawSoon(); });
+  }
+
   private async reset() {
-    const keep = this.plugin.settings.progressFolder;
-    await this.plugin.updateSettings({ ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll", progressFolder: keep });
+    const { progressFolder, dashboard } = this.plugin.settings;
+    await this.plugin.updateSettings({ ...DEFAULT_SETTINGS, mode: Platform.isMobile ? "page" : "scroll", progressFolder, dashboard });
     new Notice("Reading settings reset.");
   }
 

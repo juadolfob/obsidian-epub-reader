@@ -28,7 +28,14 @@ device, whatever the `.epub` file is called or where it is stored.
 | `position.href` | That chapter's file inside the EPUB. If the index no longer matches, the reader finds the chapter by this. |
 | `position.fraction` | 0 to 1, how far into the chapter the top of the page is. |
 | `percent` | 0 to 1 over the whole book, weighting each chapter by its size: 0 on the first screen, 1 on the last. |
+| `mark` | Optional: `"reading"`, `"paused"` or `"finished"`, set by the reader on the book dashboard. |
 | `updated` | Milliseconds since 1970 (UTC). **The newest file wins** when two devices disagree. |
+
+## PDFs and notes
+
+They use the same file, with `position.href` set to `"pdf"` or `"note"`. For a PDF, `spine` is the page (0 is the first), the
+title is always `PDF`, and the id is a hash of the fingerprint inside the PDF and its number of pages. For a note,
+`fraction` is the line at the top of the screen as a share of all lines, and the id is a hash of its path.
 
 ## Rules for anything that writes this file
 

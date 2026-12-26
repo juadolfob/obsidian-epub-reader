@@ -2,6 +2,15 @@
 
 What changed in each release. Newest first.
 
+## 0.5.0 (2026-12-25)
+
+- Book dashboard: put an `epub-library` code block in any note to see your books with covers and how far you are, the ones you read last on top. The command **Insert book dashboard** adds the block.
+- List folders and files in the block, one on each line. **Add to book dashboard** in the menu of a file or folder writes the line for you, and renamed files are followed.
+- Every PDF opens on the page where you left it, and so do notes listed on the dashboard. On the dashboard, a PDF shows its first page as its cover.
+- Right-click a book on the dashboard (long-press on a phone) to mark it as reading, paused or finished.
+- A folder chosen for reading places now gets the places you already have, so Obsidian Sync can carry them between devices.
+- More books show their cover in the contents panel.
+
 ## 0.4.1 (2026-12-25)
 
 - Phones: the book's title is back, once, in Obsidian's header. It shows with the bars.

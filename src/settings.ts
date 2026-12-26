@@ -14,6 +14,7 @@ export interface ReaderSettings {
   fontFamily: FontChoice;
   lineHeight: number;    // 1.0..2.4
   margin: number;        // percent of the width, each side: 0..40
+  dashboard: string;      // the note with the book dashboard, for "Add to book dashboard"
   progressFolder: string; // a vault folder for the per-book progress files; empty = inside the plugin's folder
 }
 
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   fontFamily: "serif",
   lineHeight: 1.6,
   margin: 5,
+  dashboard: "",
   progressFolder: "",
 };
 
@@ -51,6 +53,7 @@ export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_S
     fontFamily: pick(o.fontFamily, ["serif", "sans", "obsidian", "mono"] as const, defaults.fontFamily),
     lineHeight: num(o.lineHeight, 1, 2.4, defaults.lineHeight),
     margin: num(o.margin, 0, MAX_MARGIN, defaults.margin),
+    dashboard: typeof o.dashboard === "string" ? o.dashboard : defaults.dashboard,
     progressFolder: folder,
   };
 }

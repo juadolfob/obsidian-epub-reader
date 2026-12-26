@@ -13,6 +13,7 @@ function memory(files: Record<string, string>) {
     exists: async (p: string) => p in files || Object.keys(files).some((f) => f.startsWith(p + "/")),
     read: async (p: string) => files[p],
     write: async (p: string, data: string) => { files[p] = data; },
+    list: async (p: string) => ({ files: Object.keys(files).filter((f) => f.startsWith(p + "/")), folders: [] }),
     mkdir: async () => {},
   } as unknown as ConstructorParameters<typeof ProgressStore>[0];
 }
@@ -38,4 +39,27 @@ test("store: places saved by earlier versions are found, the newest wins, saving
 
   files[`${v4}/${name}`] = serializeProgress(place(7, 4000)); // an older install wrote later
   assert.equal((await store.load(book.id, book.title))?.position.spine, 7);
+});
+
+test("store: a chosen folder gathers the places kept elsewhere, the newest of each", async () => {
+  const files: Record<string, string> = { [`${HERE}/${name}`]: serializeProgress(place(4, 5000)), [`Sync/${name}`]: serializeProgress(place(2, 1000)) };
+  const store = new ProgressStore(memory(files), () => "Sync", () => HERE);
+  assert.equal((await store.load(book.id, book.title))?.position.spine, 4);
+  assert.deepEqual((await store.all()).map((p) => p.position.spine), [4]);
+  assert.equal(JSON.parse(files[`Sync/${name}`]).position.spine, 4);
+  assert.equal(JSON.parse(files[`${HERE}/${name}`]).position.spine, 4);
+});
+
+test("store: a mark survives reading on, but a pause ends", async () => {
+  const files: Record<string, string> = {};
+  const store = new ProgressStore(memory(files), () => HERE);
+  await store.save(place(1, 1000));
+  await store.setMark(book, "reading");
+  assert.equal((await store.load(book.id, book.title))?.position.spine, 1);
+  await store.save(place(2, Date.now() + 1));
+  assert.equal((await store.load(book.id, book.title))?.mark, "reading");
+  await store.setMark(book, "paused");
+  await store.save(place(3, Date.now() + 2));
+  const now = await store.load(book.id, book.title);
+  assert.deepEqual([now?.position.spine, now?.mark], [3, undefined]);
 });
