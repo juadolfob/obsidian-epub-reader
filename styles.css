@@ -38,22 +38,20 @@
 
 /* The bar under the page. Everything sits in one row, and what matters least goes first when the pane is narrow. */
 .er-bar { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 4px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px) + var(--er-inset, 0px)); background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); container-type: inline-size; }
-.er-bar-row, .er-status { display: contents; }
-.er-bar-row > * { order: 1; }
-.er-status .er-place-title { order: 2; flex: 0 1 auto; max-width: 32%; margin: 0 8px 0 4px; }
-.er-bar-row > .er-seek { order: 3; flex: 1 1 80px; min-width: 60px; }
-.er-status .er-place-info { order: 4; margin-left: 10px; }
-.er-bar-row > .er-percent { order: 5; min-width: 3.2em; text-align: right; }
-.er-bar-row > .er-percent + .er-btn { order: 6; }
-.er-bar-row > .er-tools { order: 7; display: flex; align-items: center; gap: 4px; }
+.er-bar-row { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.er-bar-row > .er-place-title { flex: 0 1 auto; max-width: 32%; margin: 0 8px 0 4px; }
+.er-bar-row > .er-seek { flex: 1 1 80px; min-width: 60px; }
+.er-bar-row > .er-place-info { margin-left: 10px; }
+.er-bar-row > .er-percent { min-width: 3.2em; text-align: right; }
+.er-bar-row > .er-tools { display: flex; align-items: center; gap: 4px; }
 .er-bar .er-tools:empty, .er-bar .er-hidden { display: none; }
-.er-status, .er-percent { font-size: var(--font-ui-smaller); line-height: 1.5; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.er-status, .er-percent, .er-bar-row > .er-place-title, .er-bar-row > .er-place-info { font-size: var(--font-ui-smaller); line-height: 1.5; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .er-place-title { overflow: hidden; text-overflow: ellipsis; }
 .er-place-info { flex: none; }
 .er-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; min-height: 34px; }
 .er-btn:disabled { opacity: 0.3; }
-@container (max-width: 620px) { .er-status .er-place-title { display: none; } }
-@container (max-width: 460px) { .er-status .er-place-info { display: none; } }
+@container (max-width: 620px) { .er-bar-row > .er-place-title { display: none; } }
+@container (max-width: 460px) { .er-bar-row > .er-place-info { display: none; } }
 .er-frame.er-frame-hidden { visibility: hidden; }
 .er-drag-info, .er-head { display: none; }
 /* Room for a pacing plugin's controls (see PACER.md). Empty, it takes no space. */
@@ -82,8 +80,7 @@
 .er-overlay-bars .er-stage { position: absolute; inset: 0 0 calc(var(--er-foot) + var(--er-dock, 0px)); }
 .er-overlay-bars .er-bar { position: absolute; left: 0; right: 0; bottom: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 8px 20px calc(var(--er-foot) + 4px); transition: transform .22s ease-out; }
 .er-overlay-bars .er-status { display: flex; justify-content: space-between; gap: 16px; }
-.er-overlay-bars .er-status .er-place-title, .er-overlay-bars .er-status .er-place-info { display: block; max-width: none; margin: 0; }
-.er-overlay-bars .er-bar-row { display: flex; align-items: center; gap: 4px; }
+.er-overlay-bars .er-bar-row { flex: none; }
 .er-overlay-bars .er-btn { min-width: 44px; min-height: 40px; }
 .er-overlay-bars .er-seek + .er-percent { margin-left: 8px; }
 .er-overlay-bars .er-btn[aria-label="Previous page"], .er-overlay-bars .er-btn[aria-label="Next page"] { display: none; }   /* a tap or a swipe turns the page */
@@ -105,10 +102,10 @@
 .er-full.er-ui-hidden .er-pacer-dock { bottom: var(--er-safe-bottom); }
 .er-full .er-pacer-dock:not(:empty)::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 160px; background: var(--background-secondary); }
 @media (prefers-reduced-motion: reduce) { .er-overlay-bars .er-bar, .er-full .er-frame-wrap, .er-full .er-pacer-dock { transition: none; } }
-/* Obsidian fades the bottom of the screen out behind its buttons: here that would grey out the bar. */
-.is-phone .mod-root:has(.workspace-leaf.mod-active .er-full) { --view-bottom-fade-mask: none; }
-/* The book's name is on its cover: Obsidian's header has no need to repeat it over the page. */
-.is-phone .workspace-leaf-content[data-type="epub-reader-view"] .view-header-title-container { visibility: hidden; }
+/* Set while a full-screen book is in front (see updateFade): no fade over the bar. */
+.is-phone .workspace-split.mod-root.er-no-fade { --view-bottom-fade-mask: none; }
+/* Obsidian's header has the book's title. Where the header is see-through, the title needs the page's ink. */
+.is-phone.is-floating-nav:not(.has-native-chrome) .workspace-leaf-content[data-type="epub-reader-view"] .view-header-title { color: var(--er-title, var(--text-normal)); }
 
 /* A phone held sideways: chapter, slider and percent in one row. */
 @media (max-height: 480px) {

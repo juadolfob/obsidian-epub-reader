@@ -129,7 +129,8 @@ export class EpubView extends FileView {
   private wrap!: HTMLElement;
   private stage!: HTMLElement;
   private backBtn!: HTMLElement;
-  private statusEl!: HTMLElement;
+  private placeTitle!: HTMLElement;     // the chapter, next to the slider
+  private placeInfo!: HTMLElement;      // the page, or the pages left
   private percentEl!: HTMLElement;
   private slider!: HTMLInputElement;
   private dragInfo!: HTMLElement;
@@ -168,6 +169,8 @@ export class EpubView extends FileView {
 
   getViewType() { return VIEW_TYPE; }
   getIcon() { return "book-open"; }
+  /** Phones: Obsidian's header shows the book's own title, not the (often long) file name. */
+  getDisplayText() { return Platform.isPhone && this.book ? this.bookKey.title : super.getDisplayText(); }
   canAcceptExtension(ext: string) { return ext.toLowerCase() === "epub"; }
 
   private makePacerPort(): PacerPort {
@@ -285,6 +288,7 @@ export class EpubView extends FileView {
     this.register(() => ro.disconnect());
     // Coming back to this tab (or to the window): the page should have the keyboard again.
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+      this.updateFade();
       if (leaf?.view !== this) { this.returnObsidian(); return; }
       window.setTimeout(() => { if (this.hasKeyboard(this.frame)) this.focusReader(); this.syncObsidian(); }, 50);
     }));
@@ -300,19 +304,22 @@ export class EpubView extends FileView {
     bar.setAttr("data-ignore-swipe", "true");
     this.dragInfo = bar.createDiv({ cls: "er-drag-info" });
     // Named by the text next to it: an aria-label would make Obsidian pop up a tooltip over that very text.
-    this.statusEl = bar.createDiv({ cls: "er-status" });
-    this.statusEl.id = `er-status-${Math.random().toString(36).slice(2)}`;
+    const words = Platform.isMobile ? bar.createDiv({ cls: "er-status" }) : null;   // phones and tablets: a line of its own
     const row = bar.createDiv({ cls: "er-bar-row" });
     if (!Platform.isMobile) this.button(row, "list", "Contents", () => this.togglePanel("toc"));
     this.backBtn = this.button(row, "undo-2", "Back to where you were", () => this.goBack());
     this.backBtn.addClass("er-hidden");
     this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
+    this.placeTitle = (words ?? row).createSpan({ cls: "er-place-title" });
     const seek = row.createDiv({ cls: "er-seek" });
     this.slider = seek.createEl("input", { cls: "er-slider", type: "range" });
     this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "0";
     this.slider.oninput = () => this.onDrag();
     this.slider.onchange = () => this.endDrag();
-    this.slider.setAttr("aria-labelledby", this.statusEl.id);
+    this.placeInfo = (words ?? row).createSpan({ cls: "er-place-info" });
+    const id = `er-place-${Math.random().toString(36).slice(2)}`;
+    this.placeTitle.id = `${id}-title`; this.placeInfo.id = `${id}-info`;
+    this.slider.setAttr("aria-labelledby", `${id}-title ${id}-info`);
     this.registerDomEvent(seek, "pointerdown", () => { this.byPointer = true; });
     if (Platform.isMobile) this.dragByTouch(seek);
     this.percentEl = row.createDiv({ cls: "er-percent" });
@@ -409,6 +416,13 @@ export class EpubView extends FileView {
     if (full !== this.full && !full) this.returnObsidian();
     this.full = full;
     this.root.toggleClass("er-full", full);
+    this.updateFade();
+  }
+
+  /** Obsidian fades the bottom of the phone's screen out behind its buttons. Over a full-screen book that would grey out our bar. */
+  private updateFade() {
+    const front = this.app.workspace.getActiveViewOfType(EpubView);
+    document.querySelector(".workspace-split.mod-root")?.toggleClass("er-no-fade", !!front?.book && front.full);
   }
 
   private isFront(): boolean { return this.app.workspace.getActiveViewOfType(EpubView) === this; }
@@ -431,6 +445,7 @@ export class EpubView extends FileView {
     const was = this.full;
     this.updateFull();
     if (this.full !== was) { this.relayout(); return; }
+    if (!this.root.hasClass("er-ui-hidden")) this.fitCard();   // its bars may have changed size ("Native interface" switched on or off)
     if (!this.full || !this.hidObsidian || !this.isFront() || document.body.hasClass("is-hidden-nav")) return;
     if (this.root.querySelector(".er-panel.is-open")) this.phoneBars()?.hideNavigation?.();
     else { this.hidObsidian = false; this.showBars(); }
@@ -481,6 +496,7 @@ export class EpubView extends FileView {
     this.closePanels();
     this.hidePopups();
     this.backBtn?.addClass("er-hidden");
+    this.updateFade();
   }
 
   private showMessage(text: string, isError = false) {
@@ -501,6 +517,7 @@ export class EpubView extends FileView {
     this.root.style.setProperty("color-scheme", c.dark ? "dark" : "light");
     this.root.toggleClass("er-themed", this.s.theme !== "auto");
     this.root.toggleClass("er-sepia", this.s.theme === "sepia");
+    this.containerEl.style.setProperty("--er-title", this.full ? c.fg : "");   // the header lies on our page then
   }
 
   /** Colour repairs for this chapter, worked out once per chapter and theme (not on every resize). */
@@ -891,9 +908,8 @@ export class EpubView extends FileView {
     const left = page ? page.count - page.now : 0;
     const short = !page || page.book || !Platform.isMobile ? place
       : left <= 0 ? "Last page in chapter" : `${left} ${left === 1 ? "page" : "pages"} left in chapter`;
-    this.statusEl.empty();
-    this.statusEl.createSpan({ cls: "er-place-title", text: title });
-    this.statusEl.createSpan({ cls: "er-place-info", text: short });
+    this.placeTitle.setText(title);
+    this.placeInfo.setText(short);
     this.percentEl.setText(pct);
     this.dragInfo.empty();
     this.dragInfo.createSpan({ cls: "er-place-title", text: title });

@@ -2,6 +2,11 @@
 
 What changed in each release. Newest first.
 
+## 0.4.1 (2026-12-25)
+
+- Phones: the book's title is back, once, in Obsidian's header. It shows with the bars.
+- Fixed the notes from the plugin store review.
+
 ## 0.4.0 (2026-12-25)
 
 - Phones: the page has the whole screen while you read. Obsidian's bars and the phone's status bar hide too. This follows Obsidian's **Full screen** setting (Settings, Interface).
