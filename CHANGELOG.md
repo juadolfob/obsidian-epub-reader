@@ -2,6 +2,15 @@
 
 What changed in each release. Newest first.
 
+## 0.4.0 (2026-12-25)
+
+- Phones: the page has the whole screen while you read. Obsidian's bars and the phone's status bar hide too. This follows Obsidian's **Full screen** setting (Settings, Interface).
+- Phones: tap the middle and the bars come back, with the page as a small card between them. Tap the card to go on reading.
+- One slim bar at the bottom instead of two bars: a thin line, the chapter, the pages left in it and the percent. The book's title no longer takes space above the page.
+- Phones and tablets: contents, search and reading settings are in the three-dot menu, at the top. On a computer they are in the bottom bar.
+- Panels reach from the top edge to the bottom one and no longer float.
+- Closing a footnote with a tap no longer opens the bars.
+
 ## 0.3.0 (2026-12-25)
 
 - Works with the Read Faster plugin, which moves a highlight over the book at your reading speed. Other pacing plugins can connect too: see `PACER.md`.

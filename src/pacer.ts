@@ -24,7 +24,7 @@ export interface PacerPort {
   onChange(fn: (what: PacerEvent) => void): () => void;
   /** An empty strip under the page for the pacer's controls: the page makes room for whatever is put in it. */
   readonly dock: HTMLElement;
-  /** Add a button to the reader's top bar. Returns a function that removes it. */
+  /** Add a button to the reader's bar, under the page. Returns a function that removes it. */
   addButton(icon: string, label: string, run: () => void): () => void;
   /** Pacing began or ended: on phones the reader's own bars get out of the way. */
   setPacing(on: boolean): void;

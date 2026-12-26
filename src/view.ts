@@ -42,6 +42,9 @@ interface Target {
   silent?: boolean; // do not count this as the reader moving (used when restoring)
 }
 
+/** The part of Obsidian's phone bars the reader uses. Not in its documented API, so every use checks it is there. */
+interface PhoneBars { hideNavigation?(): void; restoreNavigation?(): void; }
+
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 const THEME_NAMES: [ThemeName, string][] = [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]];
@@ -125,10 +128,9 @@ export class EpubView extends FileView {
   private root!: HTMLElement;
   private wrap!: HTMLElement;
   private stage!: HTMLElement;
-  private bookTitleEl!: HTMLElement;  // not "titleEl": that is Obsidian's own header title
   private backBtn!: HTMLElement;
-  private searchBtn!: HTMLElement;
   private statusEl!: HTMLElement;
+  private percentEl!: HTMLElement;
   private slider!: HTMLInputElement;
   private dragInfo!: HTMLElement;
   private prevPg!: HTMLButtonElement;
@@ -144,7 +146,13 @@ export class EpubView extends FileView {
   private coverUrl: string | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private setters = new Map<string, (v: number) => void>();
-  private topBar!: HTMLElement;
+  private headEl!: HTMLElement;         // phones: what lies behind Obsidian's header while the bars show
+  private bottomBar!: HTMLElement;
+  private tools!: HTMLElement;          // the buttons at the end of the bar
+  private safeEl!: HTMLElement;         // measures the phone's notch and gesture areas
+  private safe = { width: 0, top: 0, bottom: 0 };
+  private full = false;                 // phones: the page has the whole screen, and Obsidian's bars hide with ours
+  private hidObsidian = false;          // ... and we are the ones who hid them
   private pacerDock!: HTMLElement;
   private pacerEars = new Set<(what: PacerEvent) => void>();
   private pacerTurning = false;        // the pacer itself is turning the page
@@ -183,8 +191,8 @@ export class EpubView extends FileView {
       },
       onChange: (fn) => { this.pacerEars.add(fn); return () => { this.pacerEars.delete(fn); }; },
       addButton: (icon, label, run) => {
-        const b = this.button(this.topBar, icon, label, run);
-        this.searchBtn.before(b);
+        const b = this.button(this.tools, icon, label, run);
+        this.tools.prepend(b);
         return () => b.remove();
       },
       setPacing: (on) => { if (on) this.hideBars(); },
@@ -193,11 +201,11 @@ export class EpubView extends FileView {
 
   private tellPacer(what: PacerEvent) { for (const fn of Array.from(this.pacerEars)) fn(what); }
 
-  /** The book's own part of the three-dot menu. */
+  /** The book's own part of the three-dot menu, above the file actions ("title" is the menu's first section). */
   private addBookItems(menu: Menu) {
     const add = (title: string, icon: string, run: () => void) => {
       let made!: MenuItem;
-      menu.addItem((item) => { made = item.setSection("pane").setTitle(title).setIcon(icon).onClick(run); });
+      menu.addItem((item) => { made = item.setSection("title").setTitle(title).setIcon(icon).onClick(run); });
       return made;
     };
     add("Contents", "list", () => this.openContents());
@@ -209,7 +217,7 @@ export class EpubView extends FileView {
     add("Two pages side by side", "columns-2", () => this.change({ columns: two ? 1 : 2 })).setChecked(two).setDisabled(!paged);
     // Submenus are not part of Obsidian's documented API: where they are missing, the theme stays in Reading settings.
     menu.addItem((item) => {
-      item.setSection("pane").setTitle("Theme").setIcon("palette");
+      item.setSection("title").setTitle("Theme").setIcon("palette");
       const sub = (item as MenuItem & { setSubmenu?: () => Menu }).setSubmenu?.();
       if (!sub) { item.onClick(() => this.openSettings()); return; }
       for (const [theme, title] of THEME_NAMES) sub.addItem((i) => { i.setTitle(title).setChecked(this.s.theme === theme).onClick(() => this.change({ theme })); });
@@ -219,6 +227,7 @@ export class EpubView extends FileView {
   /** The three-dot menu: a plugin's view has to ask for the file actions (rename, move, delete ...), or it stays empty. */
   onPaneMenu(menu: Menu, source: string) {
     super.onPaneMenu(menu, source);
+    this.keepBars();
     if (this.book && source === "more-options") this.addBookItems(menu);
     if (this.file) this.app.workspace.trigger("file-menu", menu, this.file, source, this.leaf);
   }
@@ -233,41 +242,21 @@ export class EpubView extends FileView {
     root.tabIndex = -1;
     if (Platform.isMobile) root.addClass("er-overlay-bars");
 
-    const top = this.topBar = root.createDiv({ cls: "er-bar er-top" });
-    this.button(top, "list", "Contents", () => this.togglePanel("toc"));
-    this.backBtn = this.button(top, "arrow-left", "Back to where you were", () => this.goBack());
-    this.backBtn.addClass("er-hidden");
-    this.bookTitleEl = top.createDiv({ cls: "er-title" });
-    this.searchBtn = this.button(top, "search", "Search in book", () => this.togglePanel("search"));
-    this.button(top, "a-large-small", "Reading settings", () => this.togglePanel("settings"));
-
+    this.headEl = root.createDiv({ cls: "er-head" });
+    this.safeEl = root.createDiv({ cls: "er-safe" });
     this.stage = root.createDiv({ cls: "er-stage" });
     this.wrap = this.stage.createDiv({ cls: "er-frame-wrap" });
 
     this.pacerDock = root.createDiv({ cls: "er-pacer-dock" });
     this.pacerDock.setAttr("data-ignore-swipe", "true");
-    const dockSize = new ResizeObserver(() => root.style.setProperty("--er-dock", `${this.pacerDock.offsetHeight}px`));
+    const dockSize = new ResizeObserver(() => {
+      root.style.setProperty("--er-dock", `${this.pacerDock.offsetHeight}px`);
+      root.toggleClass("er-has-dock", this.pacerDock.offsetHeight > 0);
+    });
     dockSize.observe(this.pacerDock);
     this.register(() => dockSize.disconnect());
 
-    const bottom = root.createDiv({ cls: "er-bar er-bottom" });
-    // Without this mark, Obsidian on phones takes a sideways drag as "open the sidebar".
-    bottom.setAttr("data-ignore-swipe", "true");
-    this.dragInfo = bottom.createDiv({ cls: "er-drag-info" });
-    const seek = bottom.createDiv({ cls: "er-seek" });
-    this.slider = seek.createEl("input", { cls: "er-slider", type: "range" });
-    this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "0";
-    this.slider.oninput = () => this.onDrag();
-    this.slider.onchange = () => this.endDrag();
-    this.registerDomEvent(seek, "pointerdown", () => { this.byPointer = true; });
-    if (Platform.isMobile) this.dragByTouch(seek);
-    const row = bottom.createDiv({ cls: "er-bottom-row" });
-    this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
-    this.statusEl = row.createDiv({ cls: "er-status" });
-    // Named by the text next to it: an aria-label would make Obsidian pop up a tooltip over that very text.
-    this.statusEl.id = `er-status-${Math.random().toString(36).slice(2)}`;
-    this.slider.setAttr("aria-labelledby", this.statusEl.id);
-    this.nextPg = this.button(row, "chevron-right", "Next page", () => this.turnSide(1));
+    this.buildBar(root);
 
     this.tocPanel = this.stage.createDiv({ cls: "er-panel er-panel-left" });
     this.searchPanel = this.stage.createDiv({ cls: "er-panel er-panel-right" });
@@ -286,13 +275,53 @@ export class EpubView extends FileView {
     ro.observe(this.wrap);
     root.createDiv({ cls: "er-line" });
     this.registerDomEvent(root, "pointerdown", (e) => { if ((e.target as Element).closest(".er-bar, .er-panel")) this.keepBars(); });
+    // Beside the page, while the bars show: back to reading.
+    this.registerDomEvent(this.stage, "click", (e) => { if (this.full && (e.target === this.stage || e.target === this.wrap)) this.hideBars(); });
+    // Obsidian brings its bars back at any press outside the book's frame: not while a panel or a pacer is used over the full page.
+    this.registerDomEvent(root, "mousedown", (e) => { if (this.full && this.root.hasClass("er-ui-hidden")) e.stopPropagation(); });
+    const body = new MutationObserver(() => this.followObsidian());
+    body.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    this.register(() => body.disconnect());
     this.register(() => ro.disconnect());
     // Coming back to this tab (or to the window): the page should have the keyboard again.
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
-      if (leaf?.view === this) window.setTimeout(() => { if (this.hasKeyboard(this.frame)) this.focusReader(); }, 50);
+      if (leaf?.view !== this) { this.returnObsidian(); return; }
+      window.setTimeout(() => { if (this.hasKeyboard(this.frame)) this.focusReader(); this.syncObsidian(); }, 50);
     }));
     this.registerDomEvent(window, "focus", () => { if (this.app.workspace.getActiveViewOfType(EpubView) === this && this.hasKeyboard(this.frame)) this.focusReader(); });
     this.registerEvent(this.app.workspace.on("css-change", () => { if (this.s.theme === "auto") this.relayout(); }));
+  }
+
+  /** The bar under the page. On a computer it holds everything in one row; on phones and tablets contents, search and
+   *  settings are in the three-dot menu, and the bar is only the place in the book. */
+  private buildBar(root: HTMLElement) {
+    const bar = this.bottomBar = root.createDiv({ cls: "er-bar" });
+    // Without this mark, Obsidian on phones takes a sideways drag as "open the sidebar".
+    bar.setAttr("data-ignore-swipe", "true");
+    this.dragInfo = bar.createDiv({ cls: "er-drag-info" });
+    // Named by the text next to it: an aria-label would make Obsidian pop up a tooltip over that very text.
+    this.statusEl = bar.createDiv({ cls: "er-status" });
+    this.statusEl.id = `er-status-${Math.random().toString(36).slice(2)}`;
+    const row = bar.createDiv({ cls: "er-bar-row" });
+    if (!Platform.isMobile) this.button(row, "list", "Contents", () => this.togglePanel("toc"));
+    this.backBtn = this.button(row, "undo-2", "Back to where you were", () => this.goBack());
+    this.backBtn.addClass("er-hidden");
+    this.prevPg = this.button(row, "chevron-left", "Previous page", () => this.turnSide(-1));
+    const seek = row.createDiv({ cls: "er-seek" });
+    this.slider = seek.createEl("input", { cls: "er-slider", type: "range" });
+    this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "0";
+    this.slider.oninput = () => this.onDrag();
+    this.slider.onchange = () => this.endDrag();
+    this.slider.setAttr("aria-labelledby", this.statusEl.id);
+    this.registerDomEvent(seek, "pointerdown", () => { this.byPointer = true; });
+    if (Platform.isMobile) this.dragByTouch(seek);
+    this.percentEl = row.createDiv({ cls: "er-percent" });
+    this.nextPg = this.button(row, "chevron-right", "Next page", () => this.turnSide(1));
+    this.tools = row.createDiv({ cls: "er-tools" });
+    if (!Platform.isMobile) {
+      this.button(this.tools, "search", "Search in book", () => this.togglePanel("search"));
+      this.button(this.tools, "a-large-small", "Reading settings", () => this.togglePanel("settings"));
+    }
   }
 
   private button(parent: HTMLElement, icon: string, label: string, onClick: () => void): HTMLButtonElement {
@@ -326,7 +355,6 @@ export class EpubView extends FileView {
     this.stage.removeClass("er-loading");
     this.bookKey = { id: bookId(book.meta.identifier, book.meta.title || file.basename), title: book.meta.title || file.basename, author: book.meta.creators.join(", ") };
     this.weights = book.spine.map((s) => (book.fixedLayout || s.fixedLayout ? 1 : s.size));
-    this.bookTitleEl.setText(this.bookKey.title);
     this.buildToc();
     this.buildSettingsPanel();
     this.progress = await this.store.load(this.bookKey.id, this.bookKey.title);
@@ -352,10 +380,80 @@ export class EpubView extends FileView {
     this.resetBook();
   }
 
-  /** Where the bars float over the text (phones): put them away. */
+  // ------------------------------------------------------------------ bars on phones and tablets
+
+  /** Where the bars float over the text: put them away. */
   private hideBars() {
     this.keepBars();
-    if (this.root.hasClass("er-overlay-bars")) this.root.addClass("er-ui-hidden");
+    if (!this.root.hasClass("er-overlay-bars")) return;
+    this.root.addClass("er-ui-hidden");
+    this.syncObsidian();
+  }
+
+  private showBars() {
+    this.keepBars();
+    this.root.removeClass("er-ui-hidden");
+    this.fitCard();
+    this.syncObsidian();
+  }
+
+  private phoneBars(): PhoneBars | null {
+    const bars = (this.app as unknown as { mobileNavbar?: PhoneBars | null }).mobileNavbar;
+    return bars && typeof bars.hideNavigation === "function" && typeof bars.restoreNavigation === "function" ? bars : null;
+  }
+
+  /** Can the page have the whole screen? On phones, unless "Automatic full screen" is off in Obsidian's appearance settings. */
+  private updateFull() {
+    const folds = (Platform as { isFoldable?: boolean }).isFoldable === true;   // Obsidian never hides its bars there
+    const full = Platform.isPhone && !folds && document.body.hasClass("auto-full-screen") && this.phoneBars() !== null;
+    if (full !== this.full && !full) this.returnObsidian();
+    this.full = full;
+    this.root.toggleClass("er-full", full);
+  }
+
+  private isFront(): boolean { return this.app.workspace.getActiveViewOfType(EpubView) === this; }
+
+  /** Obsidian's header and buttons, and the phone's status bar, come and go with the reader's own bar. */
+  private syncObsidian() {
+    if (!this.full || !this.book || !this.isFront()) return;
+    if (this.root.hasClass("er-ui-hidden")) { this.hidObsidian = true; this.phoneBars()?.hideNavigation?.(); }
+    else this.returnObsidian();
+  }
+
+  private returnObsidian() {
+    if (!this.hidObsidian) return;
+    this.hidObsidian = false;
+    this.phoneBars()?.restoreNavigation?.();
+  }
+
+  /** Obsidian can bring its bars back by itself (a sidebar opens, for one): ours come along, unless a panel is open. */
+  private followObsidian() {
+    const was = this.full;
+    this.updateFull();
+    if (this.full !== was) { this.relayout(); return; }
+    if (!this.full || !this.hidObsidian || !this.isFront() || document.body.hasClass("is-hidden-nav")) return;
+    if (this.root.querySelector(".er-panel.is-open")) this.phoneBars()?.hideNavigation?.();
+    else { this.hidObsidian = false; this.showBars(); }
+  }
+
+  /** Phones, while the bars show: the page shrinks to a card between them, so they cover none of it. Held sideways
+   *  there is no height for that: the page stays as it is, under the bars. */
+  private fitCard() {
+    if (!this.full) return;
+    // offsetTop is where the bar rests when it shows, whether or not it is out of sight now.
+    const h = this.wrap.clientHeight, room = this.bottomBar.offsetTop - this.headEl.offsetHeight - 16;
+    const size = h > 0 ? Math.min(1, room / h) : 1;
+    this.root.toggleClass("er-card", size >= 0.45);
+    this.root.style.setProperty("--er-card", size.toFixed(4));
+  }
+
+  /** Space the phone keeps for its status bar, notch and gesture line. The largest seen counts: it can shrink while they are hidden. */
+  private safeArea() {
+    const cs = getComputedStyle(this.safeEl), width = this.root.clientWidth;
+    if (width !== this.safe.width) this.safe = { width, top: 0, bottom: 0 };
+    this.safe.top = Math.max(this.safe.top, parseFloat(cs.paddingTop) || 0);
+    this.safe.bottom = Math.max(this.safe.bottom, parseFloat(cs.paddingBottom) || 0);
+    return this.safe;
   }
 
   /** Cancel the automatic hiding, because the reader is using the bars. */
@@ -366,6 +464,7 @@ export class EpubView extends FileView {
 
   private resetBook() {
     this.keepBars();
+    this.returnObsidian();
     this.root?.removeClass("er-ui-hidden");
     this.root?.removeClass("er-dragging");
     this.dragging = false; this.wanted = null; this.headings.clear();
@@ -497,6 +596,8 @@ export class EpubView extends FileView {
     // A tab in the background has no size; lay out when it is shown (the resize observer calls relayout).
     if (this.wrap.clientWidth < 50 || this.wrap.clientHeight < 50) { this.pending = target; return; }
     this.pending = null;
+    this.updateFull();
+    this.fitCard();
     const el = doc.documentElement;
     this.paged = this.s.mode === "page" && !this.fixed && !this.vertical;
     this.updateInset();
@@ -516,10 +617,14 @@ export class EpubView extends FileView {
       frame.style.margin = this.paged && reading ? "0 auto" : "";
       this.geo = pageGeometry(this.s.margin, frame.clientWidth || w, this.cols);
       const style = doc.getElementById("er-style");
+      const safe = this.full ? this.safeArea() : { top: 0, bottom: 0 };
+      const docked = this.pacerDock.offsetHeight > 0;   // then the pacer's controls are what lies at the bottom edge
       if (style) style.textContent = buildCss(this.s, {
         colors: c, dark: c.dark, obsidianFont: getComputedStyle(document.body).getPropertyValue("--font-text").trim(),
         width: frame.clientWidth || w, height: h, paged: this.paged, cols: this.cols, writingMode: this.bookWriting, direction: this.bookDir,
-        vpad: Platform.isMobile ? 24 : 20,   // phones: small, the bars get out of the way instead (see hideBars)
+        // phones: small, the bars get out of the way instead (see hideBars)
+        vpad: Platform.isMobile ? Math.max(24, Math.round(safe.top) + 8) : 20,
+        vpadEnd: Platform.isMobile ? Math.max(24, docked ? 0 : Math.round(safe.bottom) + 8) : 20,
       });
       doc.querySelectorAll("style[data-book]").forEach((s) => {
         if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");
@@ -778,14 +883,21 @@ export class EpubView extends FileView {
 
   // ------------------------------------------------------------------ status bar and saving
 
-  /** The line under the slider, and the same in a bubble above it while a finger covers that line. */
-  private showPlace(index: number, info: string) {
+  /** The words next to the slider, and the same in a bubble above it while a finger is on it. */
+  private showPlace(index: number, percent: number, page?: { now: number; count: number; book?: boolean }) {
     const title = this.book ? chapterTitle(this.book, index) || (this.headings.get(index) ?? "") : "";
-    for (const el of [this.statusEl, this.dragInfo]) {
-      el.empty();
-      el.createSpan({ cls: "er-place-title", text: title });
-      el.createSpan({ cls: "er-place-info", text: info });
-    }
+    const pct = `${Math.round(percent * 100)}%`;
+    const place = page ? `Page ${page.now} of ${page.count}` : "";
+    const left = page ? page.count - page.now : 0;
+    const short = !page || page.book || !Platform.isMobile ? place
+      : left <= 0 ? "Last page in chapter" : `${left} ${left === 1 ? "page" : "pages"} left in chapter`;
+    this.statusEl.empty();
+    this.statusEl.createSpan({ cls: "er-place-title", text: title });
+    this.statusEl.createSpan({ cls: "er-place-info", text: short });
+    this.percentEl.setText(pct);
+    this.dragInfo.empty();
+    this.dragInfo.createSpan({ cls: "er-place-title", text: title });
+    this.dragInfo.createSpan({ cls: "er-place-info", text: place ? `${place} · ${pct}` : pct });
   }
 
   // ------------------------------------------------------------------ dragging the slider
@@ -829,7 +941,7 @@ export class EpubView extends FileView {
     fillSlider(this.slider);
     this.wanted = Number(this.slider.value) / 1000;
     const index = this.locate(this.wanted).index;
-    if (index !== this.index) this.showPlace(index, `${Math.round(this.wanted * 100)}%`);   // the page number follows once it is drawn
+    if (index !== this.index) this.showPlace(index, this.wanted);   // the page number follows once it is drawn
     void this.seek();
   }
 
@@ -872,9 +984,8 @@ export class EpubView extends FileView {
     const f = this.getFraction();
     const pct = this.percentNow();
     const view = this.getView(), screen = screenOf(view.top, view.view);
-    const page = this.fixed ? `Page ${this.index + 1} of ${book.spine.length}`
-      : this.paged ? `Page ${this.page + 1} of ${this.pageCount}` : `Page ${screen.page} of ${screen.count}`;
-    this.showPlace(this.index, `${page} · ${Math.round(pct * 100)}%`);
+    this.showPlace(this.index, pct, this.fixed ? { now: this.index + 1, count: book.spine.length, book: true }
+      : this.paged ? { now: this.page + 1, count: this.pageCount } : { now: screen.page, count: screen.count });
     if (!this.dragging && !this.seeking) { this.slider.value = String(Math.round(pct * 1000)); fillSlider(this.slider); }   // never pull the slider from under a finger
     this.root.style.setProperty("--er-progress", `${(pct * 100).toFixed(1)}%`);
     const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
@@ -920,6 +1031,13 @@ export class EpubView extends FileView {
 
   private attachFrameEvents(doc: Document) {
     let sx = 0, sy = 0, st = 0, sy0AtEdge = 0;
+    // While the bars show, the page is a small card: a tap only brings it back to full size, whatever it lands on.
+    // Caught before anything else in the page, so a pacer does not take it as "go on from this word".
+    doc.addEventListener("click", (e) => {
+      if (!this.full || this.root.hasClass("er-ui-hidden")) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      this.hideBars();
+    }, { capture: true });
     doc.addEventListener("click", (e) => this.onFrameClick(e));
     doc.addEventListener("keydown", (e) => this.onKey(e));
     doc.addEventListener("scroll", () => {
@@ -1010,7 +1128,7 @@ export class EpubView extends FileView {
     const doc = this.doc;
     if (!doc || !this.book) return;
     const target = e.target as Element;
-    if (this.popup && !target.closest("a")) this.hidePopups();
+    if (this.popup && !target.closest("a")) { this.hidePopups(); return; }
     if (this.closePanels()) return;
     const a = target.closest("a");
     if (a) { this.onLink(e, a); return; }
@@ -1027,8 +1145,7 @@ export class EpubView extends FileView {
       this.hideBars();
       this.turn(forward ? 1 : -1);
     } else {
-      this.keepBars();
-      this.root.toggleClass("er-ui-hidden", !this.root.hasClass("er-ui-hidden"));
+      if (this.root.hasClass("er-ui-hidden")) this.showBars(); else this.hideBars();
     }
   }
 
@@ -1173,6 +1290,7 @@ export class EpubView extends FileView {
     const open = !panel.hasClass("is-open");
     this.closePanels();
     if (!open) return;
+    if (this.full) this.hideBars();   // the panel takes the full height, with no bars above or below it
     panel.addClass("is-open");
     // The panel is still sliding in: without preventScroll the browser would drag the whole page towards the box.
     if (which === "search") window.setTimeout(() => this.searchInput.focus({ preventScroll: true }), 50);

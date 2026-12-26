@@ -29,31 +29,35 @@
   --text-accent: #85572c;
   --text-on-accent: #ffffff;
 }
-/* Sliders are filled up to the handle. */
-.view-content.er-root .er-seek input[type="range"], .view-content.er-root .er-panel input[type="range"] {
-  background-image: linear-gradient(var(--interactive-accent), var(--interactive-accent));
-  background-repeat: no-repeat;
-  background-size: calc(var(--slider-thumb-width, 18px) / 2 + (100% - var(--slider-thumb-width, 18px)) * var(--er-fill, 0)) 100%;
-}
-.er-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--background-primary); border-color: var(--background-modifier-border); z-index: 5; flex: none; }
-.er-top { border-bottom: 1px solid var(--background-modifier-border); }
+/* Sliders: a thin line, filled up to a round handle, the same on every system. */
+.view-content.er-root input[type="range"] { appearance: none; -webkit-appearance: none; display: block; width: 100%; max-width: none; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; cursor: pointer; }
+.view-content.er-root input[type="range"]::-webkit-slider-runnable-track { height: 3px; border: 0; border-radius: 2px; background: linear-gradient(var(--interactive-accent), var(--interactive-accent)) 0 0 / calc(8px + (100% - 16px) * var(--er-fill, 0)) 100% no-repeat, color-mix(in srgb, var(--text-normal) 22%, transparent); }
+.view-content.er-root input[type="range"]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6.5px; border: 0; border-radius: 50%; background: var(--interactive-accent); box-shadow: none; transform: none; transition: box-shadow .12s; }
+.view-content.er-root input[type="range"]:hover::-webkit-slider-thumb, .er-dragging input[type="range"]::-webkit-slider-thumb { box-shadow: 0 0 0 6px color-mix(in srgb, var(--interactive-accent) 22%, transparent); }
+.view-content.er-root input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--background-primary), 0 0 0 5px var(--interactive-accent); }
+
+/* The bar under the page. Everything sits in one row, and what matters least goes first when the pane is narrow. */
+.er-bar { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 4px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px) + var(--er-inset, 0px)); background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); container-type: inline-size; }
+.er-bar-row, .er-status { display: contents; }
+.er-bar-row > * { order: 1; }
+.er-status .er-place-title { order: 2; flex: 0 1 auto; max-width: 32%; margin: 0 8px 0 4px; }
+.er-bar-row > .er-seek { order: 3; flex: 1 1 80px; min-width: 60px; }
+.er-status .er-place-info { order: 4; margin-left: 10px; }
+.er-bar-row > .er-percent { order: 5; min-width: 3.2em; text-align: right; }
+.er-bar-row > .er-percent + .er-btn { order: 6; }
+.er-bar-row > .er-tools { order: 7; display: flex; align-items: center; gap: 4px; }
+.er-bar .er-tools:empty, .er-bar .er-hidden { display: none; }
+.er-status, .er-percent { font-size: var(--font-ui-smaller); line-height: 1.5; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.er-place-title { overflow: hidden; text-overflow: ellipsis; }
+.er-place-info { flex: none; }
+.er-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; min-height: 34px; }
+.er-btn:disabled { opacity: 0.3; }
+@container (max-width: 620px) { .er-status .er-place-title { display: none; } }
+@container (max-width: 460px) { .er-status .er-place-info { display: none; } }
+.er-frame.er-frame-hidden { visibility: hidden; }
+.er-drag-info, .er-head { display: none; }
 /* Room for a pacing plugin's controls (see PACER.md). Empty, it takes no space. */
 .er-pacer-dock { flex: none; z-index: 5; }
-.er-bottom { flex-direction: column; align-items: stretch; gap: 0; border-top: 1px solid var(--background-modifier-border); padding: 6px 12px calc(2px + env(safe-area-inset-bottom, 0px) + var(--er-inset, 0px)); }
-.er-bottom-row { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.er-title { flex: 1; text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
-.er-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; }
-.er-btn:disabled { opacity: 0.3; }
-.er-bar .er-hidden { display: none; }
-.er-frame.er-frame-hidden { visibility: hidden; }
-.er-status { flex: 0 1 auto; min-width: 0; font-size: var(--font-ui-smaller); color: var(--text-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.er-status { display: flex; justify-content: center; line-height: 1.5; }
-.er-status .er-place-title { overflow: hidden; text-overflow: ellipsis; }
-.er-place-info { font-variant-numeric: tabular-nums; }
-.er-status .er-place-info { flex: none; }
-.er-status .er-place-title:not(:empty) + .er-place-info::before { content: "\00a0\00b7\00a0"; }
-.er-drag-info { display: none; }
-.er-bottom .er-slider { display: block; width: 100%; max-width: none; flex: none; margin: 0; }
 
 .er-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .er-frame-wrap { position: absolute; inset: 0; overflow: hidden; }
@@ -65,42 +69,73 @@
 .er-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 32px; text-align: center; font-size: var(--font-ui-medium); color: var(--text-muted); }
 .er-message.is-error { color: var(--text-error); font-weight: 600; }
 
-/* On phones the bars float over the text and tapping the middle hides them */
-.er-overlay-bars .er-bar { position: absolute; left: 0; right: 0; transition: transform .2s; }
-.er-overlay-bars .er-top { top: 0; }
-.er-overlay-bars .er-bottom { bottom: 0; }
-.er-overlay-bars .er-stage { position: absolute; inset: 0; }
-.er-overlay-bars.er-ui-hidden .er-top { transform: translateY(-110%); }
-.er-overlay-bars.er-ui-hidden .er-bottom { transform: translateY(110%); }
-.er-overlay-bars .er-btn { min-width: 44px; min-height: 44px; }
-.er-overlay-bars .er-slider { height: 28px; }
+/* On phones and tablets the bar floats over the page, and tapping the middle of the page shows or hides it.
+   Contents, search and settings are in the three-dot menu, so the bar only says where you are in the book. */
+.view-content.er-root {
+  --er-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --er-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --er-foot: 0px;                                     /* what Obsidian's own buttons cover at the bottom */
+}
+.is-phone.is-floating-nav .view-content.er-root, .is-phone.auto-full-screen .view-content.er-root { --er-foot: var(--view-bottom-spacing, 0px); }
+.is-phone.has-native-chrome .view-content.er-root { --er-foot: calc(var(--view-bottom-spacing, 0px) + 20px); }   /* Android's own buttons are taller */
+.er-safe { position: absolute; visibility: hidden; pointer-events: none; width: 0; height: 0; padding: var(--er-safe-top) 0 var(--er-safe-bottom); }
+.er-overlay-bars .er-stage { position: absolute; inset: 0 0 calc(var(--er-foot) + var(--er-dock, 0px)); }
+.er-overlay-bars .er-bar { position: absolute; left: 0; right: 0; bottom: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 8px 20px calc(var(--er-foot) + 4px); transition: transform .22s ease-out; }
+.er-overlay-bars .er-status { display: flex; justify-content: space-between; gap: 16px; }
+.er-overlay-bars .er-status .er-place-title, .er-overlay-bars .er-status .er-place-info { display: block; max-width: none; margin: 0; }
+.er-overlay-bars .er-bar-row { display: flex; align-items: center; gap: 4px; }
+.er-overlay-bars .er-btn { min-width: 44px; min-height: 40px; }
+.er-overlay-bars .er-seek + .er-percent { margin-left: 8px; }
+.er-overlay-bars .er-btn[aria-label="Previous page"], .er-overlay-bars .er-btn[aria-label="Next page"] { display: none; }   /* a tap or a swipe turns the page */
+.er-overlay-bars.er-ui-hidden .er-bar { transform: translateY(calc(100% + var(--er-foot) + var(--er-dock, 0px) + 8px)); }
+.er-overlay-bars .er-pacer-dock { position: absolute; left: 0; right: 0; bottom: var(--er-foot); }
+.er-overlay-bars.er-has-dock .er-bar { bottom: calc(var(--er-foot) + var(--er-dock, 0px)); padding-bottom: 4px; }
 
-/* Phones: Obsidian's floating toolbar covers the bottom of the pane, so the page and our bar stay above it. */
-.view-content.er-root { --er-bottom: 0px; }
-.is-phone.is-floating-nav .view-content.er-root, .is-phone.auto-full-screen .view-content.er-root { --er-bottom: var(--view-bottom-spacing, 0px); }
-.er-overlay-bars .er-bottom { bottom: calc(var(--er-bottom) + var(--er-dock, 0px)); }
-.er-overlay-bars .er-stage { bottom: calc(var(--er-bottom) + var(--er-dock, 0px)); }
-.er-overlay-bars .er-pacer-dock { position: absolute; left: 0; right: 0; bottom: var(--er-bottom); }
-.er-overlay-bars.er-ui-hidden .er-bottom { transform: translateY(calc(100% + var(--er-bottom) + var(--er-dock, 0px) + 8px)); }
-.is-phone.is-floating-nav .er-overlay-bars .er-bottom, .is-phone.auto-full-screen .er-overlay-bars .er-bottom { padding-bottom: 4px; }
+/* Phones: the page has the whole screen. While the bars show it shrinks to a card between them, so they cover nothing. */
+.is-phone .view-content.er-root.er-full { margin-top: 0; --er-surface: var(--background-secondary); }
+.is-phone .view-content.er-root.er-full.er-themed { --er-surface: var(--background-primary); }
+.er-full .er-stage { bottom: 0; background: var(--er-surface); }
+.er-full.er-has-dock .er-stage { bottom: calc(var(--er-dock) + var(--er-safe-bottom)); }
+.er-full .er-frame-wrap { transform-origin: top center; transition: transform .22s ease-out, border-radius .22s; }
+.er-full.er-card:not(.er-ui-hidden) .er-frame-wrap { transform: translateY(calc(var(--view-top-spacing, 0px) + 8px)) scale(var(--er-card, 1)); border-radius: 14px; box-shadow: 0 1px 10px rgba(0, 0, 0, .22); }
+.er-full .er-head { display: block; position: absolute; left: 0; right: 0; top: 0; height: var(--view-top-spacing, 0px); pointer-events: none; visibility: hidden; }
+.er-full .er-bar { background: var(--er-surface); }
+.er-full.er-card .er-bar { border-top-color: transparent; }
+.er-full .er-pacer-dock { transition: bottom .22s ease-out; }
+.er-full.er-ui-hidden .er-pacer-dock { bottom: var(--er-safe-bottom); }
+.er-full .er-pacer-dock:not(:empty)::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 160px; background: var(--background-secondary); }
+@media (prefers-reduced-motion: reduce) { .er-overlay-bars .er-bar, .er-full .er-frame-wrap, .er-full .er-pacer-dock { transition: none; } }
+/* Obsidian fades the bottom of the screen out behind its buttons: here that would grey out the bar. */
+.is-phone .mod-root:has(.workspace-leaf.mod-active .er-full) { --view-bottom-fade-mask: none; }
+/* The book's name is on its cover: Obsidian's header has no need to repeat it over the page. */
+.is-phone .workspace-leaf-content[data-type="epub-reader-view"] .view-header-title-container { visibility: hidden; }
+
+/* A phone held sideways: chapter, slider and percent in one row. */
+@media (max-height: 480px) {
+  .er-overlay-bars .er-bar { flex-direction: row; align-items: center; gap: 20px; padding-top: 2px; }
+  .er-overlay-bars .er-status { flex: 0 1 45%; min-width: 0; }
+  .er-overlay-bars .er-bar-row { flex: 1 1 0; min-width: 0; }
+}
 
 /* Phones: drag the slider from anywhere in its row; what it points at shows above the finger. */
-.er-overlay-bars .er-seek { padding: 8px 0; touch-action: none; }
-.er-overlay-bars .er-seek .er-slider { pointer-events: none; }
+.er-overlay-bars .er-seek { padding: 6px 0; touch-action: none; }
+.er-overlay-bars .er-seek input[type="range"].er-slider { pointer-events: none; }
 .er-overlay-bars.er-dragging .er-drag-info { display: flex; flex-direction: column; align-items: center; gap: 2px; position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 8px 14px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); text-align: center; pointer-events: none; }
 .er-drag-info .er-place-title { font-weight: 600; }
 .er-drag-info .er-place-info { color: var(--text-muted); font-size: var(--font-ui-small); }
 
-/* While the bars are away (phones), a thin line at the bottom shows how far into the book you are. */
+/* While the bar is away (phones), a thin line at the bottom shows how far into the book you are. */
 .er-line { display: none; }
-.er-overlay-bars.er-ui-hidden .er-line { display: block; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 4; pointer-events: none; background: linear-gradient(to right, var(--interactive-accent) var(--er-progress, 0%), var(--background-modifier-border) var(--er-progress, 0%)); }
+.er-overlay-bars.er-ui-hidden .er-line { display: block; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; z-index: 4; pointer-events: none; background: linear-gradient(to right, var(--interactive-accent) var(--er-progress, 0%), var(--background-modifier-border) var(--er-progress, 0%)); }
 
 /* Panels */
 .er-panel { position: absolute; top: 0; bottom: 0; width: min(360px, 88%); background: var(--background-primary); border: 0 solid var(--background-modifier-border); z-index: 6; overflow-y: auto; transform: translateX(-105%); transition: transform .18s; box-shadow: var(--shadow-l); visibility: hidden; }
 .er-panel-left { left: 0; border-right-width: 1px; }
 .er-panel-right { right: 0; border-left-width: 1px; transform: translateX(105%); }
 .er-panel.is-open { transform: none; visibility: visible; }
-.er-overlay-bars .er-panel { top: 52px; bottom: 60px; }
+/* Phones and tablets: from the top edge to the bottom one. The borders keep the notch and the gesture line clear. */
+.er-overlay-bars .er-panel { width: min(420px, 88%); }
+.er-full .er-panel { border-top: var(--er-safe-top) solid var(--background-primary); padding-bottom: calc(var(--er-safe-bottom) + 16px); }
 .er-panel-head { display: flex; gap: 12px; padding: 14px 14px 10px; border-bottom: 1px solid var(--background-modifier-border); align-items: center; }
 .er-cover { width: 56px; height: auto; max-height: 84px; object-fit: cover; border-radius: 3px; box-shadow: var(--shadow-s); }
 .er-book-title { font-weight: 700; }
@@ -124,7 +159,6 @@
 .er-row-head { display: flex; justify-content: space-between; }
 .er-row-label { font-size: var(--font-ui-small); color: var(--text-muted); margin-bottom: 4px; }
 .er-row-value { font-size: var(--font-ui-small); }
-.er-row input[type=range] { width: 100%; }
 .er-row select { width: 100%; }
 .er-seg { display: flex; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); overflow: hidden; }
 .er-seg button { flex: 1; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 8px 4px; height: auto; font-size: var(--font-ui-small); }
@@ -144,7 +178,7 @@
 .er-popup-body { overflow-y: auto; padding: 10px 14px; font-size: var(--font-text-size, 16px); line-height: 1.5; }
 .er-popup-body p { margin: 0 0 .5em; }
 .er-popup-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--background-modifier-border); }
-.er-overlay-bars .er-popup { left: 8px; right: 8px; bottom: 64px; width: auto; max-height: 50%; }
+.er-overlay-bars .er-popup { left: 8px; right: 8px; bottom: calc(var(--er-safe-bottom) + 12px); width: auto; max-height: 50%; }
 .er-overlay-bars .er-popup-foot button { min-height: 40px; }
 
 /* Picture viewer */
@@ -152,4 +186,4 @@
 .er-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; }
 .er-lightbox.is-zoomed { display: block; cursor: zoom-out; }
 .er-lightbox.is-zoomed img { max-width: none; max-height: none; }
-.er-lightbox-close { position: fixed; top: 12px; right: 12px; z-index: 21; background: rgba(0,0,0,.6); color: #fff; min-width: 44px; min-height: 44px; }
+.er-lightbox-close { position: fixed; top: calc(12px + var(--er-safe-top)); right: 12px; z-index: 21; background: rgba(0,0,0,.6); color: #fff; min-width: 44px; min-height: 44px; }

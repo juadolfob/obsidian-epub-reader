@@ -14,7 +14,7 @@ number goes up when a change would break a pacer written for the version before.
 | `onChange(fn)` | `"chapter"`: another chapter was drawn, so `doc` is new. `"layout"`: same words, new places. `"moved"`: the reader went elsewhere in the chapter. Returns a function that stops it |
 | `busy` | A panel, footnote or picture is open over the page |
 | `dock` | An empty strip under the page for the pacer's controls. The page makes room for what is put in it |
-| `addButton(icon, label, run)` | Adds a button to the reader's top bar. Returns a function that removes it |
+| `addButton(icon, label, run)` | Adds a button to the reader's bar, under the page. Returns a function that removes it |
 | `setPacing(on)` | On phones, puts the reader's own bars away when pacing begins |
 
 The reader saves the place as the pacer turns pages. The full types are in `src/pacer.ts`.
