@@ -1,73 +1,58 @@
-# EPUB File Reader for Obsidian
+# EPUB File Reader
 
-Open `.epub` books inside Obsidian, on desktop and on mobile, and read them the way the book was made: its own HTML,
-CSS, images and fonts, shown by the browser engine, one chapter at a time. No plain-text copy.
+Read your EPUB books inside Obsidian, on your computer and on your phone. Your books, your place in them and your quotes all stay together in your vault.
 
-## Using it
+Click an `.epub` file in the file list and start reading. You see the book the way it was made, with its own layout, pictures and fonts.
 
-Click an `.epub` file in the file list. That is all.
+## What you can do
 
-- **Move:** arrow keys, Page Up/Down, Space, swipe, tap the left or right side of the page, the page arrows and
-  the slider in the bottom bar. In scroll mode, keep scrolling past the end of a chapter to go on to the next.
-- **Contents** (top left), **Search** (top right), **Reading settings** (top right, `Aa`).
-- **Footnotes** open in a pop-up. **Links** inside the book work, and a **Back** arrow returns you to where you were.
-  Tap a picture to enlarge it.
-- **Settings:** theme (follow Obsidian, light, sepia, dark, black), scroll or pages, one or two pages per view, the book's
-  own look or a reading look (font, size, line spacing, margins), text size.
-- **On a phone:** the page has the whole screen while you read. Tap the middle for the bars, and again to go on.
-  Contents, search and settings are in the three-dot menu. This follows Obsidian's **Full screen** setting
-  (Settings, Interface); with it off, only the reader's own bar hides.
-- **Your place** is remembered per book and shared between your devices through one small file in the vault's config folder
-  (`.obsidian/epub-reader-progress.json`). There is nothing to set up: Git and file syncs carry it, and so does Obsidian
-  Sync while **Core plugin settings** is on in its settings. A book that is open on another device moves along.
-  See [PROGRESS-FORMAT.md](PROGRESS-FORMAT.md).
-- **Quotes and links:** select text and right-click (on a phone: open the three-dot menu) for **Copy as quote** or **Copy link to selection**.
-  The link opens the book at those words, and `![[Book.epub#...]]` shows them in the note. **Copy link to this page** (three-dot
-  menu) makes a bookmark, and `[[Book.epub#Chapter 3]]` opens a chapter by its title.
-- **Book dashboard:** an `epub-library` code block in a note shows your books with covers and progress. List folders and
-  files in it, one on each line, or use **Add to book dashboard** in the menu of a file or folder. An empty block shows the
-  note's own folder. A folder brings its EPUBs and PDFs; other files, such as notes, are listed one by one. Every PDF opens on the
-  page where you left it, and so do notes on the list. `now: 8` sets
-  how many books are in "Reading now". Right-click a book (long-press on a phone) to mark it as reading, paused or finished.
-- **Read faster:** with the [Read Faster](https://github.com/juadolfob/obsidian-read-faster) plugin installed, a gauge button in the bottom bar
-  starts a highlight that moves over the book at your speed and turns the pages. See [PACER.md](PACER.md).
+- **Pick up where you left off.** Every book opens on your last page, on all your devices. PDFs do too.
+- **See all your books in one place.** The book dashboard is your reading hub: covers, how far you are, and what you are reading now.
+- **Read the way you like.** Turn pages or scroll, one page or two. Change the text size, the margins and the theme: light, sepia, dark, or black for OLED screens.
+- **Keep quotes in your notes.** Copy a passage as a quote, with a link that opens the book at those very words.
+- **Bookmark a page.** Copy a link to it and paste it in any note.
+- **Find your way.** Contents, search, footnotes that open in a pop-up, and pictures you can enlarge.
+- **Full screen on phones.** Just the page. Tap the middle to show the buttons.
+- **Read faster.** Add the [Read Faster](https://github.com/juadolfob/obsidian-read-faster) plugin, and a highlight moves over the text at your speed.
 
-## What it shows
+## Your book dashboard
 
-Everything the book's HTML and CSS can say: bold, italics, small caps, colours, drop caps, lists, quotes, code,
-tables, images, SVG, MathML, ruby, embedded fonts (including the scrambled fonts many books use), right-to-left
-and vertical writing, and fixed-layout books page by page. EPUB 2 and 3, contents from the nav file or the NCX.
+Make a note in the folder with your books and run the command **Insert book dashboard**. It adds this block:
 
-Not in this version: audio and video, and highlights that stay on the page. DRM-protected books cannot be
-opened and show a message saying so.
+````markdown
+```epub-library
+```
+````
 
-## Safe by design
+Your books show up with their covers, the ones you read last on top. To add a book, a PDF, a note or a whole folder from somewhere else, write its path in the block, one on each line, or choose **Add to book dashboard** in its menu. Right-click a book there (long-press on a phone) to mark it as reading, paused or finished.
 
-Each chapter is shown in a sandboxed frame with scripts switched off and a content policy that only allows pictures,
-fonts and styles that come from the book itself. Nothing is fetched from the internet. The plugin makes no network
-requests, uses no Node or Electron APIs (it runs on Android), and writes only its own files: reading places, covers and settings.
+## Quotes and links
+
+Select some text, then right-click. On a phone, open the three-dot menu.
+
+- **Copy as quote:** the text, with a link back to the book.
+- **Copy link to selection:** only the link. Put a `!` in front of it to show the passage in your note.
+- **Copy link to this page:** when nothing is selected. That is your bookmark.
+
+They work like Obsidian's own links to PDFs:
+
+| In a note | What it does |
+|---|---|
+| `[[Book.epub#...]]` | Opens the book at that spot |
+| `![[Book.epub#...]]` | Shows the passage in the note |
+| `[[Book.epub#Chapter 3]]` | Opens a chapter by its title |
+
+## Good to know
+
+- **Obsidian Sync:** in its settings, turn on **Core plugin settings** to share your place between devices, and **Sync all other types** to sync the books themselves.
+- **Where your place is kept:** in one small file, `.obsidian/epub-reader-progress.json`, so Git and other syncs carry it too.
+- **Private and safe:** the plugin never goes online, and scripts inside books do not run.
+- Books with copy protection (DRM) cannot be opened, and audio and video do not play.
 
 ## Install
 
-- From Obsidian: Settings, Community plugins, Browse, search for "EPUB File Reader" (once it is listed).
-- By hand: download `main.js`, `manifest.json` and `styles.css` from the latest release into
-  `<your vault>/.obsidian/plugins/epub-reader/`, then enable the plugin.
+In Obsidian, go to Settings, Community plugins, Browse, and search for **EPUB File Reader**.
 
-## Develop
+---
 
-```
-npm install
-npm run dev -- --vault "path/to/vault"   # rebuilds and copies into the vault on every change
-npm test                                 # unit tests for the parsing, progress, search and style code
-npm run typecheck
-```
-
-`tests/feature-book.ts` builds a book with every kind of content, for trying the reader by hand:
-`node tests/feature-book.ts "Feature Test Book.epub"`.
-
-Release: add an entry to `CHANGELOG.md`, bump `version` in `manifest.json` and `package.json`, add it to `versions.json`, commit, then push a tag equal
-to the version (for example `0.1.1`). The workflow builds and creates the GitHub release.
-
-## Licence
-
-MIT
+[What's new](CHANGELOG.md) · [For developers](DEVELOPMENT.md) · MIT licence
