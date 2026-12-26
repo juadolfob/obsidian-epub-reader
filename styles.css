@@ -2,7 +2,7 @@
 .view-content.er-root { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; outline: none; background: var(--er-bg, var(--background-primary)); padding: 0; overflow: hidden; }
 /* Obsidian paints this area with a stronger rule; the page colour should reach the bottom edge. */
 .workspace-split.mod-root .view-content.er-root { background: var(--er-bg, var(--background-primary)); }
-/* With a theme of its own (light, sepia, dark) the whole reader takes the page's tone, bars and panels a shade stronger. */
+/* With a theme of its own (light, sepia, dark, black) the whole reader takes the page's tone, bars and panels a shade stronger. */
 .view-content.er-themed {
   --background-primary: color-mix(in srgb, var(--er-fg) 7%, var(--er-bg));
   --background-secondary: color-mix(in srgb, var(--er-fg) 12%, var(--er-bg));

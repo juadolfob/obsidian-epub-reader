@@ -53,7 +53,9 @@ type FrameWindow = Window & { CSS?: { highlights?: Map<string, unknown> }; Highl
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
-const THEME_NAMES: [ThemeName, string][] = [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"]];
+const THEME_NAMES: [ThemeName, string][] = [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"], ["black", "Black"]];
+
+const MAX_BAR = 80;   // px: no status bar, notch or row of buttons is taller
 
 /** Tell the style sheet how full a slider is (0..1). */
 function fillSlider(input: HTMLInputElement) {
@@ -480,12 +482,14 @@ export class EpubView extends FileView {
     this.root.style.setProperty("--er-card", size.toFixed(4));
   }
 
-  /** Space the phone keeps for its status bar, notch and gesture line. The largest seen counts: it can shrink while they are hidden. */
+  /** Space the phone keeps for its status bar, notch and gesture line. The largest seen counts: it can shrink while they are hidden.
+   *  Anything taller than a bar is the keyboard: remembering that would leave the end of every page empty. */
   private safeArea() {
     const cs = getComputedStyle(this.safeEl), width = this.root.clientWidth;
     if (width !== this.safe.width) this.safe = { width, top: 0, bottom: 0 };
-    this.safe.top = Math.max(this.safe.top, parseFloat(cs.paddingTop) || 0);
-    this.safe.bottom = Math.max(this.safe.bottom, parseFloat(cs.paddingBottom) || 0);
+    const largest = (had: number, now: number) => (now <= MAX_BAR ? Math.max(had, now) : had);
+    this.safe.top = largest(this.safe.top, parseFloat(cs.paddingTop) || 0);
+    this.safe.bottom = largest(this.safe.bottom, parseFloat(cs.paddingBottom) || 0);
     return this.safe;
   }
 
@@ -548,7 +552,7 @@ export class EpubView extends FileView {
   }
 
   private colors(t: ThemeName = this.s.theme): Colors & { dark: boolean } {
-    if (t !== "auto") return { ...THEMES[t], dark: t === "dark" };
+    if (t !== "auto") return { ...THEMES[t], dark: t === "dark" || t === "black" };
     const cs = getComputedStyle(document.body);
     const dark = document.body.hasClass("theme-dark");
     const fallback = dark ? THEMES.dark : THEMES.light;
@@ -658,8 +662,8 @@ export class EpubView extends FileView {
         colors: c, dark: c.dark, obsidianFont: getComputedStyle(document.body).getPropertyValue("--font-text").trim(),
         width: frame.clientWidth || w, height: h, paged: this.paged, cols: this.cols, writingMode: this.bookWriting, direction: this.bookDir,
         // phones: small, the bars get out of the way instead (see hideBars)
-        vpad: Platform.isMobile ? Math.max(24, Math.round(safe.top) + 8) : 20,
-        vpadEnd: Platform.isMobile ? Math.max(24, docked ? 0 : Math.round(safe.bottom) + 8) : 20,
+        vpad: Platform.isMobile ? Math.max(24, Math.round(safe.top) + 2) : 20,
+        vpadEnd: Platform.isMobile ? Math.max(24, docked ? 0 : Math.round(safe.bottom) + 2) : 20,
       });
       doc.querySelectorAll("style[data-book]").forEach((s) => {
         if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");

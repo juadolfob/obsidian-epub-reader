@@ -199,3 +199,11 @@ test("style: page mode uses columns, scroll mode does not; book look keeps the b
   assert.match(book, /html\{font-size:120%\}/);
   assert.doesNotMatch(book, /font-family:/);
 });
+
+test("style: on pages, long quotes and tables may go on over the end; pictures may not", () => {
+  const css = buildCss({ ...DEFAULT_SETTINGS, mode: "page", theme: "black" }, { colors: THEMES.black, dark: true, obsidianFont: "", width: 375, height: 600, paged: true });
+  assert.match(css, /blockquote,pre,table[^}]*\{break-inside:auto!important\}/);
+  assert.match(css, /img,figure,tr\{break-inside:avoid\}/);
+  assert.match(css, /html\{background:#000000/);
+  assert.equal(cleanSettings({ theme: "black" }).theme, "black");
+});

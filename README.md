@@ -12,7 +12,7 @@ Click an `.epub` file in the file list. That is all.
 - **Contents** (top left), **Search** (top right), **Reading settings** (top right, `Aa`).
 - **Footnotes** open in a pop-up. **Links** inside the book work, and a **Back** arrow returns you to where you were.
   Tap a picture to enlarge it.
-- **Settings:** theme (follow Obsidian, light, sepia, dark), scroll or pages, one or two pages per view, the book's
+- **Settings:** theme (follow Obsidian, light, sepia, dark, black), scroll or pages, one or two pages per view, the book's
   own look or a reading look (font, size, line spacing, margins), text size.
 - **On a phone:** the page has the whole screen while you read. Tap the middle for the bars, and again to go on.
   Contents, search and settings are in the three-dot menu. This follows Obsidian's **Full screen** setting

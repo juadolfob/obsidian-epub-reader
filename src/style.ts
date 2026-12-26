@@ -82,7 +82,9 @@ export function buildCss(s: ReaderSettings, env: StyleEnv): string {
     // Side margins wider than the gutter would show slivers of the pages before and after: cover those edges.
     const edge = hm - geo.gap;
     if ((env.cols ?? 1) > 1 && edge > 0) out.push(`html::before,html::after{content:"";position:fixed;top:0;bottom:0;width:${edge}px;background:${bg};z-index:2147483647;pointer-events:none}html::before{left:0}html::after{right:0}`);
-    out.push(`img,svg,video{max-height:${env.height - vm - ve}px;object-fit:contain}img,figure,table,pre,blockquote{break-inside:avoid}h1,h2,h3,h4,h5,h6{break-after:avoid}`);
+    out.push(`img,svg,video{max-height:${env.height - vm - ve}px;object-fit:contain}img,figure,tr{break-inside:avoid}h1,h2,h3,h4,h5,h6{break-after:avoid}`);
+    // Books ask to keep whole boxes and quotes together. On a small page that leaves half of the page before them empty.
+    out.push(`p,div,section,article,aside,blockquote,pre,table,tbody,ul,ol,dl,li,dd{break-inside:auto!important}`);
   } else {
     out.push(`html{padding:0 ${hm}px!important}`);
     out.push(`body{box-sizing:border-box;padding-top:${vm}px;padding-bottom:${ve}px}`);

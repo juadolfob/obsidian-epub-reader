@@ -2,7 +2,7 @@
 
 export type ReadMode = "scroll" | "page";
 export type Look = "reading" | "book";
-export type ThemeName = "auto" | "light" | "dark" | "sepia";
+export type ThemeName = "auto" | "light" | "dark" | "sepia" | "black";
 export type FontChoice = "serif" | "sans" | "obsidian" | "mono";
 
 export interface ReaderSettings {
@@ -48,7 +48,7 @@ export function cleanSettings(raw: unknown, defaults: ReaderSettings = DEFAULT_S
     mode: pick(o.mode, ["scroll", "page"] as const, defaults.mode),
     columns: o.columns === 2 || o.columns === "2" ? 2 : 1,
     look: pick(o.look, ["reading", "book"] as const, defaults.look),
-    theme: pick(o.theme, ["auto", "light", "dark", "sepia"] as const, defaults.theme),
+    theme: pick(o.theme, ["auto", "light", "dark", "sepia", "black"] as const, defaults.theme),
     fontSize: num(o.fontSize, 60, 300, defaults.fontSize),
     fontFamily: pick(o.fontFamily, ["serif", "sans", "obsidian", "mono"] as const, defaults.fontFamily),
     lineHeight: num(o.lineHeight, 1, 2.4, defaults.lineHeight),
@@ -71,6 +71,7 @@ export const THEMES: Record<Exclude<ThemeName, "auto">, Colors> = {
   light: { bg: "#ffffff", fg: "#1b1b1b", link: "#1a5fb4" },
   sepia: { bg: "#f4ecd8", fg: "#4b3b2a", link: "#8a4b08" },
   dark: { bg: "#1e1e1e", fg: "#d6d6d6", link: "#82b4ff" },
+  black: { bg: "#000000", fg: "#c4c4c4", link: "#82b4ff" },   // for OLED screens, where black is off
 };
 
 export const FONT_STACKS: Record<Exclude<FontChoice, "obsidian">, string> = {

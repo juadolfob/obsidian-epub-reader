@@ -2,6 +2,12 @@
 
 What changed in each release. Newest first.
 
+## 0.7.0 (2026-12-26)
+
+- Phones: pages use the whole screen again. After the keyboard had been open, every page ended early, with a third of it empty.
+- Long quotes, code, tables and boxes go on over the page's end instead of moving to the next page and leaving a gap. The margins above and below the text are a little smaller on phones.
+- New theme **Black**, really black, for OLED screens.
+
 ## 0.6.1 (2026-12-25)
 
 - Phones: **Copy** gives plain text again. With text selected, **Copy as quote** and **Copy link to selection** are in the three-dot menu.
