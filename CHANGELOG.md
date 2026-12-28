@@ -2,6 +2,12 @@
 
 What changed in each release. Newest first.
 
+## 0.8.0 (2026-12-28)
+
+- **Night light:** takes the blue light out of everything you see in Obsidian. Choose **Warm**, **Amber** or **Red** in the three-dot menu of a book or in the reading settings. Amber and Red leave no blue at all. The page is black while it is on, and your theme comes back afterwards.
+- It can turn itself on and off at the times you choose (21:00 to 7:00 unless you change them), and there is a command for it: **Turn the night light on or off**.
+- Phones and tablets: **Page number** in the reading settings shows the page in the corner while you read, so you can tell that it turned.
+
 ## 0.7.1 (2026-12-26)
 
 - Small clean-ups from the plugin store review. Nothing changes for you.

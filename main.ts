@@ -5,6 +5,8 @@ import { CardStore, LibraryBlock } from "./src/library.ts";
 import { ProgressStore } from "./src/progress-store.ts";
 import { Tracker } from "./src/track.ts";
 import { BookCache, registerEmbeds } from "./src/embed.ts";
+import { NightLight } from "./src/night.ts";
+import type { Tint } from "./src/night.ts";
 import { addToBlock, fileId, listedIn, renameInBlocks } from "./src/shelf.ts";
 import { cleanSettings, DEFAULT_SETTINGS, loadSettings, OLD_PROGRESS_FOLDERS } from "./src/settings.ts";
 import type { ReaderSettings } from "./src/settings.ts";
@@ -24,6 +26,7 @@ export default class EpubReaderPlugin extends Plugin {
     old: [this.settings.progressFolder, ...OLD_PROGRESS_FOLDERS].filter(Boolean),
   }), () => this.shareSoon());
   private readonly tracker = new Tracker(this);
+  readonly night = new NightLight(this, () => this.settings, () => { for (const v of this.readers()) v.onSettingsChanged(); });
   private shareTimer: number | null = null;
   listed: string[] = [];   // what the dashboard lists: of the notes, only those keep a place
   private noteEdits: Promise<unknown> = Promise.resolve();
@@ -43,6 +46,7 @@ export default class EpubReaderPlugin extends Plugin {
     }
 
     registerEmbeds(this);
+    this.night.start();
     this.registerMarkdownCodeBlockProcessor("epub-library", (source, el, ctx) => { ctx.addChild(new LibraryBlock(el, this, source, ctx)); });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!(file instanceof TFolder) && !(file instanceof TFile && /^(epub|pdf|md)$/i.test(file.extension))) return;
@@ -92,6 +96,12 @@ export default class EpubReaderPlugin extends Plugin {
     inBook("Next page", "next-page", (v) => v.nextPage());
     inBook("Previous page", "previous-page", (v) => v.previousPage());
     inBook("Switch between scrolling and pages", "toggle-mode", () => void this.updateSettings({ mode: this.settings.mode === "page" ? "scroll" : "page" }));
+
+    this.addCommand({
+      id: "night-light",
+      name: "Turn the night light on or off",
+      callback: () => void this.setNight(this.night.now === "off" ? this.settings.night : "off"),
+    });
 
     this.addSettingTab(new EpubReaderSettingTab(this));
   }
@@ -169,13 +179,25 @@ export default class EpubReaderPlugin extends Plugin {
 
   private ownFolder(): string { return this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`; }
 
+  /** The night light, chosen by hand. */
+  setNight(tint: Tint | "off"): Promise<void> {
+    return this.updateSettings({ ...(tint === "off" ? {} : { night: tint }), nightOn: tint !== "off", nightSet: Date.now() });
+  }
+
+  /** By the clock from now on, or back to by hand, as it is now. */
+  setNightAuto(nightAuto: boolean): Promise<void> {
+    return this.updateSettings({ nightAuto, nightOn: this.night.now !== "off", nightSet: 0 });
+  }
+
   async updateSettings(patch: Partial<ReaderSettings>) {
     this.settings = cleanSettings({ ...this.settings, ...patch });
+    this.night.update();
     await this.saveData(this.settings);
     for (const v of this.readers()) v.onSettingsChanged();
   }
 }
 
+const NIGHT_DESC = "Takes the blue light out of everything in Obsidian between these times. Choose the colour in the three-dot menu of a book.";
 const RESET_DESC = "Back to the default theme, text size, font, spacing and margins.";
 
 class EpubReaderSettingTab extends PluginSettingTab {
@@ -189,9 +211,20 @@ class EpubReaderSettingTab extends PluginSettingTab {
     new Notice("Reading settings reset.");
   }
 
+  private nightRow(setting: Setting) {
+    const time = (key: "nightFrom" | "nightTo", label: string) => {
+      const input = setting.controlEl.createEl("input", { type: "time", attr: { "aria-label": label } });
+      input.value = this.plugin.settings[key];
+      input.onchange = () => { if (input.value) void this.plugin.updateSettings({ [key]: input.value }); };
+    };
+    time("nightFrom", "From"); time("nightTo", "To");
+    setting.addToggle((t) => t.setValue(this.plugin.settings.nightAuto).onChange((v) => void this.plugin.setNightAuto(v)));
+  }
+
   // Obsidian 1.13 and later: declarative settings, so they show up in the settings search.
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
+      { name: "Night light by the clock", desc: NIGHT_DESC, render: (setting) => this.nightRow(setting) },
       {
         name: "Reset reading settings",
         desc: RESET_DESC,
@@ -204,6 +237,7 @@ class EpubReaderSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+    this.nightRow(new Setting(containerEl).setName("Night light by the clock").setDesc(NIGHT_DESC));
     new Setting(containerEl)
       .setName("Reset reading settings")
       .setDesc(RESET_DESC)

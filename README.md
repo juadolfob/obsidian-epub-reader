@@ -11,6 +11,7 @@ Click an `.epub` file in the file list and start reading. You see the book the w
 - **Pick up where you left off.** Every book opens on your last page, on all your devices. PDFs do too.
 - **See all your books in one place.** The book dashboard is your reading hub: covers, how far you are, and what you are reading now.
 - **Read the way you like.** Turn pages or scroll, one page or two. Change the text size, the margins and the theme: light, sepia, dark, or black for OLED screens.
+- **Read at night.** The night light takes the blue out of everything on the screen, in warm, amber or red, by itself if you like.
 - **Keep quotes in your notes.** Copy a passage as a quote, with a link that opens the book at those very words.
 - **Bookmark a page.** Copy a link to it and paste it in any note.
 - **Find your way.** Contents, search, footnotes that open in a pop-up, and pictures you can enlarge.

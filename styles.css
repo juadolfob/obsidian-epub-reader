@@ -212,3 +212,17 @@
 .er-embed-message { color: var(--text-muted); font-size: var(--font-ui-small); }
 .er-embed-book { display: flex; gap: 12px; align-items: center; cursor: pointer; }
 .er-embed-book img { width: 72px; margin: 0; border-radius: var(--radius-s); box-shadow: var(--shadow-s); cursor: pointer; }
+
+/* The night light lets only its own colour through. It lies over everything, and presses go through it. */
+.er-night { position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; mix-blend-mode: multiply; background-color: #ffffff; transition: background-color .8s; }
+.er-night.is-warm { background-color: rgb(255, 176, 92); }
+.er-night.is-amber { background-color: rgb(255, 140, 0); }
+.er-night.is-red { background-color: rgb(255, 24, 0); }
+.view-content.er-dimmed { --interactive-accent: #b47a4e; --interactive-accent-hover: #c98d60; --text-accent: #ffb27a; --text-on-accent: #000000; }
+.er-night-hint { display: none; }
+.er-settings.is-night .er-night-hint { display: block; }
+.er-settings.is-night [data-row=theme] { opacity: .4; }
+
+/* Phones: the page, in the empty strip under the text */
+.er-pageno { display: none; }
+.er-overlay-bars.er-ui-hidden.er-show-pageno:not(.er-has-dock) .er-pageno { display: block; position: absolute; right: 24px; bottom: 7px; z-index: 4; pointer-events: none; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; color: var(--text-faint); }

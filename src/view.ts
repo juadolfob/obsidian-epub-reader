@@ -15,6 +15,7 @@ import { repairInk } from "./ink.ts";
 import type { PacerEvent, PacerPort } from "./pacer.ts";
 import type { PageGeometry } from "./style.ts";
 import { cleanSettings, MAX_MARGIN, THEMES } from "./settings.ts";
+import type { Tint } from "./night.ts";
 import type { Colors, ReaderSettings, ThemeName } from "./settings.ts";
 import { bookId, makeProgress, overallPercent, pageForTop, pageView, resolveSpineIndex, locateScreen, screenOf } from "./progress.ts";
 import type { ProgressFile } from "./progress.ts";
@@ -54,6 +55,10 @@ type FrameWindow = Window & { CSS?: { highlights?: Map<string, unknown> }; Highl
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 const THEME_NAMES: [ThemeName, string][] = [["auto", "Obsidian"], ["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"], ["black", "Black"]];
+
+const NIGHT_NAMES: [Tint | "off", string][] = [["off", "Off"], ["warm", "Warm"], ["amber", "Amber"], ["red", "Red"]];
+/** Under the night light the page is black, and what would come out too dark through it is lighter. */
+const NIGHT_INK: Record<Tint, Partial<Colors>> = { warm: { link: "#ffe0b0" }, amber: { link: "#ffe0b0" }, red: { fg: "#ffffff", link: "#ffffff" } };
 
 const MAX_BAR = 80;   // px: no status bar, notch or row of buttons is taller
 
@@ -163,6 +168,7 @@ export class EpubView extends FileView {
   private full = false;                 // phones: the page has the whole screen, and Obsidian's bars hide with ours
   private hidObsidian = false;          // ... and we are the ones who hid them
   private pacerDock!: HTMLElement;
+  private pageNo!: HTMLElement;         // phones: the page, while the bars are away
   private pacerEars = new Set<(what: PacerEvent) => void>();
   private pacerTurning = false;        // the pacer itself is turning the page
 
@@ -233,6 +239,12 @@ export class EpubView extends FileView {
       if (!sub) { item.onClick(() => this.openSettings()); return; }
       for (const [theme, title] of THEME_NAMES) sub.addItem((i) => { i.setTitle(title).setChecked(this.s.theme === theme).onClick(() => this.change({ theme })); });
     });
+    menu.addItem((item) => {
+      item.setSection("title").setTitle("Night light").setIcon("moon");
+      const sub = (item as MenuItem & { setSubmenu?: () => Menu }).setSubmenu?.();
+      if (!sub) { item.onClick(() => this.openSettings()); return; }
+      for (const [tint, title] of NIGHT_NAMES) sub.addItem((i) => { i.setTitle(title).setChecked(this.plugin.night.now === tint).onClick(() => void this.plugin.setNight(tint)); });
+    });
   }
 
   /** The three-dot menu: a plugin's view has to ask for the file actions (rename, move, delete ...), or it stays empty. */
@@ -285,6 +297,7 @@ export class EpubView extends FileView {
     });
     ro.observe(this.wrap);
     root.createDiv({ cls: "er-line" });
+    this.pageNo = root.createDiv({ cls: "er-pageno" });
     this.registerDomEvent(root, "pointerdown", (e) => { if ((e.target as Element).closest(".er-bar, .er-panel")) this.keepBars(); });
     // Beside the page, while the bars show: back to reading.
     this.registerDomEvent(this.stage, "click", (e) => { if (this.full && (e.target === this.stage || e.target === this.wrap)) this.hideBars(); });
@@ -301,7 +314,7 @@ export class EpubView extends FileView {
       window.setTimeout(() => { if (this.hasKeyboard(this.frame)) this.focusReader(); this.syncObsidian(); }, 50);
     }));
     this.registerDomEvent(window, "focus", () => { if (this.app.workspace.getActiveViewOfType(EpubView) === this && this.hasKeyboard(this.frame)) this.focusReader(); });
-    this.registerEvent(this.app.workspace.on("css-change", () => { if (this.s.theme === "auto") this.relayout(); }));
+    this.registerEvent(this.app.workspace.on("css-change", () => { if (this.theme === "auto") this.relayout(); }));
   }
 
   /** The bar under the page. On a computer it holds everything in one row; on phones and tablets contents, search and
@@ -532,13 +545,14 @@ export class EpubView extends FileView {
 
   /** Give the space around the page, the bars and the panels the colours of the chosen theme (see .er-themed). */
   private paint() {
-    const c = this.colors();
+    const c = this.pageColors();
     this.wrap.style.background = c.bg;
     this.root.style.setProperty("--er-bg", c.bg);
     this.root.style.setProperty("--er-fg", c.fg);
     this.root.style.setProperty("color-scheme", c.dark ? "dark" : "light");
-    this.root.toggleClass("er-themed", this.s.theme !== "auto");
-    this.root.toggleClass("er-sepia", this.s.theme === "sepia");
+    this.root.toggleClass("er-themed", this.theme !== "auto");
+    this.root.toggleClass("er-sepia", this.theme === "sepia");
+    this.root.toggleClass("er-dimmed", this.plugin.night.now !== "off");
     this.containerEl.style.setProperty("--er-title", this.full ? c.fg : "");   // the header lies on our page then
   }
 
@@ -551,7 +565,14 @@ export class EpubView extends FileView {
     return this.ink.css;
   }
 
-  private colors(t: ThemeName = this.s.theme): Colors & { dark: boolean } {
+  private get theme(): ThemeName { return this.plugin.night.now === "off" ? this.s.theme : "black"; }
+
+  private pageColors(): Colors & { dark: boolean } {
+    const { now } = this.plugin.night;
+    return { ...this.colors(this.theme), ...(now === "off" ? {} : NIGHT_INK[now]) };
+  }
+
+  private colors(t: ThemeName): Colors & { dark: boolean } {
     if (t !== "auto") return { ...THEMES[t], dark: t === "dark" || t === "black" };
     const cs = getComputedStyle(document.body);
     const dark = document.body.hasClass("theme-dark");
@@ -649,7 +670,7 @@ export class EpubView extends FileView {
       this.layoutFixed();
     } else {
       frame.removeAttribute("style");
-      const c = this.colors();
+      const c = this.pageColors();
       const w = frame.clientWidth, h = frame.clientHeight;
       const reading = this.s.look === "reading";
       frame.style.maxWidth = this.paged && reading ? (this.cols === 2 ? "1500px" : "980px") : "";
@@ -658,7 +679,7 @@ export class EpubView extends FileView {
       const style = doc.getElementById("er-style");
       const safe = this.full ? this.safeArea() : { top: 0, bottom: 0 };
       const docked = this.pacerDock.offsetHeight > 0;   // then the pacer's controls are what lies at the bottom edge
-      if (style) style.textContent = buildCss(this.s, {
+      if (style) style.textContent = buildCss({ ...this.s, theme: this.theme }, {
         colors: c, dark: c.dark, obsidianFont: getComputedStyle(document.body).getPropertyValue("--font-text").trim(),
         width: frame.clientWidth || w, height: h, paged: this.paged, cols: this.cols, writingMode: this.bookWriting, direction: this.bookDir,
         // phones: small, the bars get out of the way instead (see hideBars)
@@ -669,7 +690,7 @@ export class EpubView extends FileView {
         if (reading) s.setAttribute("media", "not all"); else s.removeAttribute("media");
       });
       // The book's own colours were chosen for white paper: keep them readable on a dark or sepia page.
-      if (style && !reading && (c.dark || this.s.theme === "sepia")) style.textContent += "\n" + this.inkCss(doc, `${c.bg}|${c.fg}|${c.link}`);
+      if (style && !reading && (c.dark || this.theme === "sepia")) style.textContent += "\n" + this.inkCss(doc, `${c.bg}|${c.fg}|${c.link}`);
       doc.getElementById("er-end")?.remove();
       this.pageCount = this.paged ? countPages(el.scrollWidth, el.clientWidth, this.geo) : 1;
       if (this.paged) {
@@ -1029,8 +1050,10 @@ export class EpubView extends FileView {
     const f = this.getFraction();
     const pct = this.percentNow();
     const view = this.getView(), screen = screenOf(view.top, view.view);
-    this.showPlace(this.index, pct, this.fixed ? { now: this.index + 1, count: book.spine.length, book: true }
-      : this.paged ? { now: this.page + 1, count: this.pageCount } : { now: screen.page, count: screen.count });
+    const page = this.fixed ? { now: this.index + 1, count: book.spine.length, book: true }
+      : this.paged ? { now: this.page + 1, count: this.pageCount } : { now: screen.page, count: screen.count };
+    this.showPlace(this.index, pct, page);
+    this.pageNo.setText(`${page.now} / ${page.count}`);
     if (!this.dragging && !this.seeking) { this.slider.value = String(Math.round(pct * 1000)); fillSlider(this.slider); }   // never pull the slider from under a finger
     this.root.style.setProperty("--er-progress", `${(pct * 100).toFixed(1)}%`);
     const atStart = this.index <= 0 && f <= 0, atEnd = this.index >= book.spine.length - 1 && this.atBookEnd();
@@ -1542,6 +1565,9 @@ export class EpubView extends FileView {
     p.createDiv({ cls: "er-panel-title", text: "Reading" });
 
     this.segmented(p, "Theme", "theme", THEME_NAMES);
+    this.segmented(p, "Night light", "night", NIGHT_NAMES, (v) => void this.plugin.setNight(v as Tint | "off"));
+    this.segmented(p, "", "nightAuto", [["false", "By hand"], ["true", ""]], (v) => void this.plugin.setNightAuto(v === "true"));
+    p.createDiv({ cls: "er-hint er-night-hint", text: "The page is black while the night light is on." });
     this.segmented(p, "Layout", "mode", [["scroll", "Scroll"], ["page", "Pages"]]);
     this.segmented(p, "Pages per view", "columns", [["1", "One"], ["2", "Two"]]);
     this.segmented(p, "Look", "look", [["reading", "Reading"], ["book", "Book's own"]]);
@@ -1554,17 +1580,18 @@ export class EpubView extends FileView {
     sel.onchange = () => this.change({ fontFamily: sel.value as ReaderSettings["fontFamily"] });
     this.slider2(p, "Line spacing", "lineHeight", 1, 2.4, 0.1, (v) => v.toFixed(1));
     this.slider2(p, "Margins", "margin", 0, MAX_MARGIN, 1, (v) => `${v}%`);
+    if (Platform.isMobile) this.segmented(p, "Page number", "pageNumber", [["false", "Hide"], ["true", "Show"]], (v) => this.change({ pageNumber: v === "true" }));
     p.createDiv({ cls: "er-hint", text: "Font and spacing apply to the reading look. In the book's own look only the size and margins change." });
     this.refreshSettingsPanel();
   }
 
-  private segmented<K extends keyof ReaderSettings>(p: HTMLElement, label: string, key: K, options: [string, string][]) {
+  private segmented<K extends keyof ReaderSettings>(p: HTMLElement, label: string, key: K, options: [string, string][], pick?: (value: string) => void) {
     const row = p.createDiv({ cls: "er-row", attr: { "data-row": key } });
-    row.createDiv({ cls: "er-row-label", text: label });
+    if (label) row.createDiv({ cls: "er-row-label", text: label });
     const seg = row.createDiv({ cls: "er-seg" });
     for (const [value, text] of options) {
       const b = seg.createEl("button", { text, attr: { "data-value": value, type: "button" } });
-      b.onclick = () => this.change({ [key]: key === "columns" ? Number(value) : value });
+      b.onclick = () => (pick ? pick(value) : this.change({ [key]: key === "columns" ? Number(value) : value }));
     }
   }
 
@@ -1587,7 +1614,8 @@ export class EpubView extends FileView {
     p.querySelectorAll<HTMLElement>(".er-seg").forEach((seg) => {
       const key = (seg.parentElement as HTMLElement).dataset.row as keyof ReaderSettings;
       seg.querySelectorAll("button").forEach((b) => {
-        b.toggleClass("is-active", b.dataset.value === String(s[key]));
+        b.toggleClass("is-active", b.dataset.value === (key === "night" ? this.plugin.night.now : String(s[key])));
+        if (key === "nightAuto" && b.dataset.value === "true") b.setText(`${s.nightFrom} to ${s.nightTo}`);
         if (key !== "theme") return;
         const c = this.colors(b.dataset.value as ThemeName);
         b.style.setProperty("--er-page", c.bg);
@@ -1598,6 +1626,8 @@ export class EpubView extends FileView {
     for (const key of ["fontSize", "lineHeight", "margin"] as const) this.setters.get(key)?.(s[key]);
     p.toggleClass("is-book-look", s.look === "book");
     p.toggleClass("is-scroll", s.mode === "scroll");
+    p.toggleClass("is-night", this.plugin.night.now !== "off");
+    this.root.toggleClass("er-show-pageno", s.pageNumber);
   }
 
   /** While a settings slider moves, show the result on the page at once. It is saved when the slider is let go. */
